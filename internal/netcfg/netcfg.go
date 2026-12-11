@@ -37,6 +37,7 @@ type Config struct {
 
 // Setup is an applied configuration. Undo reverses it.
 type Setup struct {
+	tun  string         // the TUN interface; its kernel state is gone once it is removed
 	undo []func() error // reverses each change, last change first
 }
 
@@ -44,7 +45,7 @@ type Setup struct {
 // proxy, sends the default IPv4 traffic into the TUN interface and points the
 // system resolvers at c.DNS.
 func Apply(c Config) (*Setup, error) {
-	s := &Setup{}
+	s := &Setup{tun: c.TunName}
 	gw, dev, err := directRoute(c.ServerIP)
 	if err != nil {
 		return nil, err
@@ -85,20 +86,43 @@ func Apply(c Config) (*Setup, error) {
 	}
 	steps = append(steps, struct{ run, undo []string }{
 		[]string{"link", "set", "dev", c.TunName, "mtu", strconv.Itoa(TunnelMTU)},
-		[]string{"link", "set", "dev", c.TunName, "mtu", strings.TrimSpace(string(origMTU))},
+		nil,
 	})
+	mtuUndo := func() error {
+		if !deviceExists(c.TunName) {
+			return nil // the TUN is gone once its file is closed; nothing to restore
+		}
+		err := ip("link", "set", "dev", c.TunName, "mtu", strings.TrimSpace(string(origMTU)))
+		if err != nil && !deviceExists(c.TunName) {
+			return nil // the interface was removed while restoring it
+		}
+		return err
+	}
 	for _, st := range steps {
 		if err := ip(st.run...); err != nil {
 			s.Undo()
 			return nil, err
 		}
+		if st.undo == nil {
+			continue
+		}
 		args := st.undo
 		s.undo = append([]func() error{func() error { return ip(args...) }}, s.undo...)
 	}
+	s.undo = append([]func() error{mtuUndo}, s.undo...)
 	// Best effort: containers mount /proc/sys read-only. The tunnel works without
 	// it; the only cost is IPv6 link-local packets that the server drops.
 	if writeSysctl(ipv6Path(c.TunName), "1") == nil {
-		s.undo = append([]func() error{func() error { return writeSysctl(ipv6Path(c.TunName), "0") }}, s.undo...)
+		s.undo = append([]func() error{func() error {
+			if !deviceExists(c.TunName) {
+				return nil
+			}
+			err := writeSysctl(ipv6Path(c.TunName), "0")
+			if err != nil && !deviceExists(c.TunName) {
+				return nil
+			}
+			return err
+		}}, s.undo...)
 	}
 	if len(c.DNS) > 0 {
 		restore, err := setResolvers(resolvConf, c.DNS)
@@ -113,10 +137,16 @@ func Apply(c Config) (*Setup, error) {
 
 // Undo reverses the changes in the reverse order. It keeps going after an
 // error and returns the first one.
+//
+// Once the TUN interface is removed, the kernel has already dropped its
+// addresses and routes, so a failed change on it is not an error.
 func (s *Setup) Undo() error {
 	var first error
 	for _, undo := range s.undo {
 		if err := undo(); err != nil && first == nil {
+			if s.tun != "" && !deviceExists(s.tun) {
+				continue
+			}
 			first = err
 		}
 	}
@@ -199,6 +229,12 @@ func directRoute(addr netip.Addr) (netip.Addr, string, error) {
 		return netip.Addr{}, "", fmt.Errorf("netcfg: no device reaches %s", addr)
 	}
 	return gw, dev, nil
+}
+
+// deviceExists reports whether the network interface is still present.
+func deviceExists(dev string) bool {
+	_, err := os.Stat("/sys/class/net/" + dev)
+	return err == nil
 }
 
 func ipv6Path(dev string) string {

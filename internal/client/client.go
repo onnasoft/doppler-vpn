@@ -61,7 +61,13 @@ func Dial(ctx context.Context, o Options) (*Session, error) {
 
 	tr := connectip.Transport{
 		TLSClientConfig: tlsConf,
-		QUICConfig:      &quic.Config{EnableDatagrams: true, InitialPacketSize: 1350},
+		// Keepalive pings stop QUIC's idle timeout (30s by default) from closing
+		// the tunnel when the user is not sending traffic.
+		QUICConfig: &quic.Config{
+			EnableDatagrams:   true,
+			InitialPacketSize: 1350,
+			KeepAlivePeriod:   15 * time.Second,
+		},
 	}
 	conn, rsp, err := tr.Dial(req)
 	if err != nil {

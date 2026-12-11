@@ -144,6 +144,12 @@ func Run(ctx context.Context, s *Session, dev io.ReadWriter) error {
 				errc <- err
 				return
 			}
+			// The tunnel carries IPv4 only. Packets of other versions are dropped
+			// here, before they reach the server; Windows may send some into the
+			// adapter until its IPv6 binding is off.
+			if !isIPv4(buf[:n]) {
+				continue
+			}
 			if _, err := s.Conn.WritePacket(buf[:n]); err != nil {
 				continue
 			}
@@ -171,4 +177,9 @@ func Run(ctx context.Context, s *Session, dev io.ReadWriter) error {
 		s.Conn.Close()
 		return ctx.Err()
 	}
+}
+
+// isIPv4 reports whether pkt is an IPv4 packet: its first nibble is 4.
+func isIPv4(pkt []byte) bool {
+	return len(pkt) > 0 && pkt[0]>>4 == 4
 }

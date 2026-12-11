@@ -5,6 +5,7 @@ package netcfg
 import (
 	"encoding/binary"
 	"fmt"
+	"log"
 	"net"
 	"net/netip"
 	"os"
@@ -171,6 +172,12 @@ func Apply(c Config) (*Setup, error) {
 			return nil, err
 		}
 	}
+	// The tunnel carries IPv4 only, as on Linux. Without this, Windows sends IPv6
+	// link-local and multicast packets into the adapter, and the server drops them.
+	if err := disableIPv6(c.TunName); err != nil {
+		log.Printf("netcfg: %v", err)
+	}
+
 	// The tunnel's resolvers must come first: the adapter gets the lowest metric.
 	if err := netsh("interface", "ipv4", "set", "interface", "name="+c.TunName, "metric=1"); err != nil {
 		s.Undo()
@@ -181,6 +188,18 @@ func Apply(c Config) (*Setup, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// disableIPv6 turns off the IPv6 binding of the adapter, which is what the
+// Linux client does with a sysctl. Failure does not stop the tunnel: the server
+// drops IPv6 anyway, and only the log gets noisier.
+func disableIPv6(name string) error {
+	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
+		fmt.Sprintf("Disable-NetAdapterBinding -Name '%s' -ComponentID ms_tcpip6 -Confirm:$false", name)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("IPv6 binding on %s not disabled: %v: %s", name, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // routeAdd and routeDel change one /32 route to addr through gw on the

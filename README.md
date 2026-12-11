@@ -187,10 +187,9 @@ The installer is written to `dist\stage\dist\doppler-vpn-setup-0.2.0.exe`.
 - **`wintun.dll` must sit next to `doppler-vpnd.exe`.** The installer does this.
   Without it the service starts but refuses to connect, and the window shows
   the load error.
-- **IPv6 is not disabled on the adapter.** The server drops IPv6 and multicast
-  packets (about 30 to 50 messages per connection in the log). Linux turns IPv6
-  off on the interface; on Windows, `Disable-NetAdapterBinding` ran without
-  error but had no visible effect, so it was removed.
+- **IPv4 packets with TTL 1 still reach the server.** The server drops them and
+  logs each one (about 20 per connection, in bursts). They are probably link-local
+  multicast from the VM (mDNS or LLMNR); not yet confirmed by destination address.
 - **A forced stop can leave routes behind.** After `taskkill /F` the routes to
   the server and to bypass addresses stay, pointing at the old gateway. The
   next start of the service removes them (see the checklist). Until then, the
@@ -229,8 +228,12 @@ Pending, in order. Each item can be tested before the next:
       gone and only the default route remained. Also checked by a unit test that
       simulates the stop (`TestRecoverAfterForcedStop`). The next connect also
       removes an identical route left over before it adds its own.
-- [ ] **3. IPv6 off on the adapter,** by a method that works from the service.
-      The server log then shows only IPv4.
+- [x] **3. IPv6 off on the adapter.** Checked in the VM: `Disable-NetAdapterBinding
+      -ComponentID ms_tcpip6` runs from the service and leaves the binding off for
+      the whole session. Before the change, a session logged 31 IPv6 drops in 15
+      seconds; after it, none in 77 seconds. The client also drops non-IPv4
+      packets before sending them, which covers the short window before the
+      binding is off (`TestIsIPv4`).
 - [ ] **4. Tray icon** checked on a Windows taskbar, with the window closed.
 - [ ] **5. Installer finished:** real version from the build, Start menu shortcut
       checked on a clean machine, empty `Program Files\Doppler VPN` removed.

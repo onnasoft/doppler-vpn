@@ -12,10 +12,11 @@ ExecStart=/usr/bin/doppler-vpnd -socket /run/doppler-vpn/control.sock -group dop
 RuntimeDirectory=doppler-vpn
 RuntimeDirectoryMode=0755
 # The service creates the TUN device and changes routes, so it runs as root with
-# only CAP_NET_ADMIN.
+# only CAP_NET_ADMIN. CAP_CHOWN is needed to give the control socket to the
+# doppler-vpn group.
 User=root
-AmbientCapabilities=CAP_NET_ADMIN
-CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN CAP_CHOWN
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_CHOWN
 Restart=on-failure
 RestartSec=3
 

@@ -40,7 +40,7 @@ type Session struct {
 
 // Dial connects to the proxy and waits for the address it assigns.
 func Dial(ctx context.Context, o Options) (*Session, error) {
-	tmpl, err := uritemplate.New(o.Template)
+	tmpl, err := uritemplate.New(withPort(o.Template))
 	if err != nil {
 		return nil, fmt.Errorf("template: %w", err)
 	}
@@ -88,6 +88,18 @@ func Dial(ctx context.Context, o Options) (*Session, error) {
 		return nil, err
 	}
 	return &Session{Conn: conn, Address: assigned[0].IPPrefix, Server: server}, nil
+}
+
+// withPort adds the default HTTPS port when the template has none. The server
+// checks the request's :authority against its own template, which always
+// carries the port, so a URL without one would be rejected with 400.
+func withPort(template string) string {
+	u, err := url.Parse(template)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.Port() != "" {
+		return template
+	}
+	u.Host = net.JoinHostPort(u.Hostname(), "443")
+	return u.String()
 }
 
 // serverAddr returns the IP the template's host resolves to, for the routing

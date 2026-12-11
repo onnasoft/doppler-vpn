@@ -35,6 +35,32 @@ Working end to end in the container test (see [Tests](#tests)). Limits:
 go build -o doppler-vpn ./cmd/doppler-vpn
 ```
 
+## Install from the apt repository
+
+Packages are published to `https://packages.onnasoft.us` by the release
+workflow (tags `v*`). Debian and Ubuntu, amd64:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSL -o /etc/apt/keyrings/onnasoft-archive-keyring.gpg \
+  https://packages.onnasoft.us/onnasoft-archive-keyring.gpg
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/onnasoft-archive-keyring.gpg] https://packages.onnasoft.us stable main" \
+  | sudo tee /etc/apt/sources.list.d/onnasoft.list
+sudo apt update
+sudo apt install doppler-vpn
+```
+
+The package installs `doppler-vpn-gui`, `doppler-vpnd` (the systemd service,
+enabled on install), the `doppler-vpn` group and a desktop entry. To let a user
+open the window, add them to the group, as described below.
+
+To check the signing key before trusting it, compare its fingerprint with this
+one, `AECE 1687 2A0C 5212 5662  5F0E E917 4063 C888 004E`:
+
+```sh
+gpg --show-keys /etc/apt/keyrings/onnasoft-archive-keyring.gpg
+```
+
 ## Desktop app (GUI and service)
 
 The desktop app has two parts:

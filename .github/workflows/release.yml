@@ -79,6 +79,10 @@ jobs:
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       R2_BUCKET: ${{ secrets.R2_BUCKET }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/apt
+
       - name: Check secrets
         id: check
         run: |
@@ -98,7 +102,7 @@ jobs:
 
       - name: Install tools
         if: steps.check.outputs.ready == 'true'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends reprepro rclone gnupg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends apt-utils rclone gnupg
 
       - name: Import signing key
         if: steps.check.outputs.ready == 'true'
@@ -130,20 +134,12 @@ jobs:
         if: steps.check.outputs.ready == 'true'
         run: |
           export GNUPGHOME="$RUNNER_TEMP/gnupg"
-          mkdir -p repo/conf
-          cat > repo/conf/distributions <<'EOF'
-          Codename: stable
-          Suite: stable
-          Components: main
-          Architectures: amd64
-          SignWith: yes
-          Description: Doppler VPN packages
-          EOF
           find published -name '*.deb' -exec cp -n {} debs/ \;
-          reprepro -b repo includedeb stable debs/*.deb
-          reprepro -b repo export stable
-          # reprepro's own db and conf are not served.
-          rm -rf repo/conf repo/db repo/incoming
+          # Development builds (runs from main, version 0.0.0+<sha>) are not
+          # published. Every release .deb in debs/, the ones already published and
+          # the new one, goes into the index, so older versions stay available.
+          rm -f debs/doppler-vpn_0.0.0+*.deb
+          sh packaging/apt/build-repo.sh debs repo
           # Landing page for the root URL, generated with the rest of the repo.
           cat > repo/index.html <<'HTML'
           <!doctype html>

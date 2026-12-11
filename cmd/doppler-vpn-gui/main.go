@@ -15,6 +15,8 @@ import (
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/onnasoft/doppler-vpn/internal/ctl"
@@ -193,7 +195,11 @@ func main() {
 
 	var lastState session.State
 
+	// tray is set when the desktop has a system tray (see below).
+	var tray func(session.Status)
+
 	refresh := func(st session.Status) {
+		prev := lastState
 		lastState = st.State
 		fyne.Do(func() {
 			state.SetText(stateText(st))
@@ -205,6 +211,10 @@ func main() {
 				connect.Enable()
 				disconnect.Disable()
 			}
+			if tray != nil {
+				tray(st)
+			}
+			notifyChange(a, prev, st)
 		})
 	}
 
@@ -276,6 +286,38 @@ func main() {
 		widget.NewFormItem("Password", pass),
 		widget.NewFormItem("Bypass VPN", excluded),
 	)
+	// On desktops with a system tray the window can be hidden, and the tray
+	// shows the state and offers Disconnect and Quit. The tunnel belongs to
+	// doppler-vpnd, so hiding or closing the window never changes it.
+	if desk, ok := a.(desktop.App); ok {
+		w.SetCloseIntercept(func() { w.Hide() })
+		tray = func(st session.Status) {
+			icon := theme.CancelIcon()
+			if st.State == session.Connected {
+				icon = theme.ConfirmIcon()
+			}
+			desk.SetSystemTrayIcon(icon)
+			status := fyne.NewMenuItem(stateText(st), nil)
+			status.Disabled = true
+			desk.SetSystemTrayMenu(fyne.NewMenu("Doppler VPN",
+				status,
+				fyne.NewMenuItemSeparator(),
+				fyne.NewMenuItem("Show window", func() {
+					w.Show()
+					w.RequestFocus()
+				}),
+				&fyne.MenuItem{
+					Label:    "Disconnect",
+					Disabled: st.State != session.Connected,
+					Action:   func() { disconnect.OnTapped() },
+				},
+				fyne.NewMenuItemSeparator(),
+				fyne.NewMenuItem("Quit", func() { a.Quit() }),
+			))
+		}
+		tray(session.Status{State: session.Disconnected})
+	}
+
 	w.SetContent(container.NewVBox(
 		form,
 		container.NewGridWithColumns(3, newServer, save, del),
@@ -315,6 +357,26 @@ func hostName(raw string) string {
 		return "default"
 	}
 	return u.Hostname()
+}
+
+// notifyChange sends a system notification when the connection starts, ends or
+// fails. Other updates (the same state, or the first status seen) stay quiet.
+func notifyChange(a fyne.App, prev session.State, st session.Status) {
+	msg := ""
+	switch {
+	case st.State == session.Connected && prev != session.Connected:
+		msg = "Connected: " + st.Address
+	case st.State == session.Disconnected && prev == session.Connected:
+		msg = "Disconnected"
+		if st.Error != "" {
+			msg += ": " + st.Error
+		}
+	case st.State == session.Disconnected && prev == session.Connecting && st.Error != "":
+		msg = "Connection failed: " + st.Error
+	}
+	if msg != "" {
+		a.SendNotification(fyne.NewNotification("Doppler VPN", msg))
+	}
 }
 
 func stateText(st session.Status) string {

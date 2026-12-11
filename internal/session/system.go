@@ -9,8 +9,9 @@ import (
 	"github.com/onnasoft/doppler-vpn/internal/tun"
 )
 
-// LinuxDeps returns the real operations: a TUN device, ip(8) and the CONNECT-IP client.
-func LinuxDeps() Deps {
+// SystemDeps returns the real operations: the TUN device, the network settings of
+// the platform (ip(8) on Linux, netsh and route on Windows) and the CONNECT-IP client.
+func SystemDeps() Deps {
 	return Deps{
 		Dial: client.Dial,
 		OpenTUN: func(name string) (io.ReadWriteCloser, error) {

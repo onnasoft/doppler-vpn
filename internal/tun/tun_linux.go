@@ -1,19 +1,18 @@
-// Package tun opens Linux TUN devices. A TUN device carries raw IP packets
-// between the kernel and a program. Creating one needs CAP_NET_ADMIN. This is a
-// copy of the doppler module's internal/tun; the two must stay in step.
+//go:build linux
+
 package tun
 
+// Opens a Linux TUN device through /dev/net/tun. A TUN device carries raw IP
+// packets without the packet information header; creating one needs
+// CAP_NET_ADMIN.
+
 import (
-	"errors"
 	"fmt"
 	"os"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
-
-// ErrUnsupported is returned on platforms without TUN support in this package.
-var ErrUnsupported = errors.New("tun: only Linux is supported")
 
 // Open creates (or attaches to) the TUN device called name and returns it. The
 // device carries IP packets without the 4-byte packet information header.

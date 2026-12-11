@@ -1,0 +1,38 @@
+//go:build windows
+
+package ctl
+
+import (
+	"os"
+	"testing"
+)
+
+// TestLiveServiceConnect drives the installed DopplerVPN service the way the GUI
+// does: connect, status, disconnect. It needs the service running and changes
+// the network, so it runs only when DOPPLER_LIVE_URL, DOPPLER_LIVE_USER and
+// DOPPLER_LIVE_PASSWORD are set. The password is read from the environment only.
+func TestLiveServiceConnect(t *testing.T) {
+	url, user, pass := os.Getenv("DOPPLER_LIVE_URL"), os.Getenv("DOPPLER_LIVE_USER"), os.Getenv("DOPPLER_LIVE_PASSWORD")
+	if url == "" || user == "" || pass == "" {
+		t.Skip("set DOPPLER_LIVE_URL, DOPPLER_LIVE_USER and DOPPLER_LIVE_PASSWORD to test the live service")
+	}
+	resp, err := Send(DefaultSocket, Request{Cmd: "connect", URL: url, User: user, Password: pass})
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	if !resp.OK {
+		t.Fatalf("connect refused: %s", resp.Error)
+	}
+	t.Logf("connected: state %v", resp.Status.State)
+
+	st, err := Send(DefaultSocket, Request{Cmd: "status"})
+	if err != nil || !st.OK {
+		t.Fatalf("status: %v %+v", err, st)
+	}
+	t.Logf("status: %+v", st.Status)
+
+	d, err := Send(DefaultSocket, Request{Cmd: "disconnect"})
+	if err != nil || !d.OK {
+		t.Fatalf("disconnect: %v %+v", err, d)
+	}
+}

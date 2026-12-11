@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"time"
 
 	"github.com/onnasoft/doppler-vpn/internal/domains"
@@ -111,7 +110,7 @@ func write(c net.Conn, r Response) {
 
 // Send makes one request to the daemon at socket and returns its response.
 func Send(socket string, req Request) (Response, error) {
-	c, err := net.DialTimeout("unix", socket, 5*time.Second)
+	c, err := dial(socket)
 	if err != nil {
 		return Response{}, fmt.Errorf("cannot reach the doppler-vpn service at %s: %w", socket, err)
 	}
@@ -125,23 +124,4 @@ func Send(socket string, req Request) (Response, error) {
 		return Response{}, err
 	}
 	return resp, nil
-}
-
-// Listen creates the control socket. The file is owned by group and readable
-// and writable by that group only.
-func Listen(path string, group int) (net.Listener, error) {
-	_ = os.Remove(path)
-	l, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Chown(path, -1, group); err != nil {
-		l.Close()
-		return nil, fmt.Errorf("socket group: %w", err)
-	}
-	if err := os.Chmod(path, 0o660); err != nil {
-		l.Close()
-		return nil, err
-	}
-	return l, nil
 }

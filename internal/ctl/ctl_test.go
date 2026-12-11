@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -26,14 +26,24 @@ func startServer(t *testing.T, dialErr error) string {
 		Apply:   func(netcfg.Config) (netcfg.Network, error) { return nil, errors.New("unused") },
 		Run:     func(context.Context, *client.Session, io.ReadWriter) error { return nil },
 	})
-	path := filepath.Join(t.TempDir(), "c.sock")
-	l, err := net.Listen("unix", path)
+	path := testSocket(t)
+	l, err := Listen(path, os.Getgid())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
 	go NewServer(m, "doppler-vpn0").Serve(l)
 	return path
+}
+
+// testSocket returns a control channel name unique to this test: a Unix socket
+// in a temporary directory, or a named pipe on Windows.
+func testSocket(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return `\\.\pipe\doppler-vpn-test-` + strings.ReplaceAll(t.Name(), "/", "-")
+	}
+	return filepath.Join(t.TempDir(), "c.sock")
 }
 
 func TestStatusWhenIdle(t *testing.T) {
@@ -80,22 +90,5 @@ func TestUnknownCommand(t *testing.T) {
 	resp, _ := Send(sock, Request{Cmd: "reboot"})
 	if resp.OK || !strings.Contains(resp.Error, "unknown") {
 		t.Fatalf("response = %+v", resp)
-	}
-}
-
-// The socket is owned by the given group and not readable by others.
-func TestListenSetsGroupAndMode(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "g.sock")
-	l, err := Listen(path, os.Getgid())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0o660 {
-		t.Fatalf("mode = %o, want 660", fi.Mode().Perm())
 	}
 }

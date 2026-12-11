@@ -1,6 +1,7 @@
 // Command doppler-vpnd is the privileged service of the Doppler VPN client. It
-// runs as root, owns the TUN device and the routes, and answers the GUI or CLI
-// on a control socket. Only members of the socket's group can connect.
+// owns the TUN device and the network settings, and answers the GUI or CLI on
+// a control channel: a Unix socket on Linux (only members of its group can
+// connect) or a named pipe on Windows, where it runs as a Windows service.
 package main
 
 import (
@@ -8,8 +9,6 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"os/user"
-	"strconv"
 	"syscall"
 
 	"github.com/onnasoft/doppler-vpn/internal/ctl"
@@ -17,47 +16,54 @@ import (
 )
 
 func main() {
-	socket := flag.String("socket", "/run/doppler-vpn/control.sock", "control socket path")
-	group := flag.String("group", "doppler-vpn", "group allowed to use the socket")
+	socket := flag.String("socket", ctl.DefaultSocket, "control socket (Linux) or named pipe (Windows)")
+	group := flag.String("group", "doppler-vpn", "Linux group allowed to use the socket (ignored on Windows)")
 	tun := flag.String("tun", "doppler-vpn0", "TUN interface name")
 	flag.Parse()
 
-	if os.Geteuid() != 0 {
-		log.Fatal("doppler-vpnd must run as root (it configures the network)")
+	if platformMain(*socket, *group, *tun) {
+		return
 	}
-	gid, err := groupID(*group)
-	if err != nil {
-		log.Fatal(err)
-	}
+	checkPrivileges()
+	gid := groupID(*group)
 
-	m := session.New(session.LinuxDeps())
-	l, err := ctl.Listen(*socket, gid)
-	if err != nil {
-		log.Fatal(err)
-	}
-	log.Printf("listening on %s (group %s)", *socket, *group)
-
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	stop := make(chan struct{})
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
-		<-stop
-		log.Print("stopping: restoring the network")
-		if err := m.Disconnect(); err != nil {
-			log.Printf("disconnect: %v", err)
-		}
-		l.Close()
+		<-sig
+		close(stop)
 	}()
-
-	if err := ctl.NewServer(m, *tun).Serve(l); err != nil {
+	if err := serve(*socket, gid, *tun, stop); err != nil {
 		log.Fatal(err)
 	}
-	os.Remove(*socket)
+	removeSocket(*socket)
 }
 
-func groupID(name string) (int, error) {
-	g, err := user.LookupGroup(name)
+// serve listens on the control channel until stop is closed. It then restores
+// the network, so a stopped daemon leaves the machine as it found it.
+func serve(socket string, gid int, tun string, stop <-chan struct{}) error {
+	m := session.New(session.SystemDeps())
+	l, err := ctl.Listen(socket, gid)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return strconv.Atoi(g.Gid)
+	log.Printf("listening on %s", socket)
+
+	done := make(chan error, 1)
+	go func() { done <- ctl.NewServer(m, tun).Serve(l) }()
+
+	select {
+	case err := <-done:
+		return err
+	case <-stop:
+	}
+	log.Print("stopping: restoring the network")
+	if err := m.Disconnect(); err != nil {
+		log.Printf("disconnect: %v", err)
+	}
+	// On Windows a blocked Accept does not end when the listener closes, so the
+	// caller does not wait for Serve to return.
+	l.Close()
+	return nil
 }

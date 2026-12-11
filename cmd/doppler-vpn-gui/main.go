@@ -34,7 +34,7 @@ const (
 )
 
 func main() {
-	socket := flag.String("socket", "/run/doppler-vpn/control.sock", "control socket of doppler-vpnd")
+	socket := flag.String("socket", ctl.DefaultSocket, "control socket (Linux) or named pipe (Windows) of doppler-vpnd")
 	profilesFile := flag.String("profiles", "", "file with the saved servers (default: doppler-vpn/profiles.json in the user's configuration directory)")
 	excludedFile := flag.String("excluded", "", "file with the domains that bypass the VPN (default: doppler-vpn/excluded-domains.txt in the user's configuration directory)")
 	flag.Parse()

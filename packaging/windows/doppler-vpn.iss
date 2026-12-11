@@ -34,6 +34,11 @@ PrivilegesRequired=admin
 CloseApplications=yes
 RestartApplications=no
 WizardStyle=modern
+#ifdef SIGN
+; build-installer.bat defines SIGN when a certificate is configured (sign.ps1).
+SignTool=sign
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -56,7 +61,7 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\doppler-vpn-gui.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DopplerVPN"; ValueData: """{app}\doppler-vpn-gui.exe"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DopplerVPN"; ValueData: """{app}\doppler-vpn-gui.exe"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 ; Register the service (it is already registered after an upgrade, so this may fail; that is fine).

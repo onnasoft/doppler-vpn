@@ -194,9 +194,6 @@ The installer is written to `dist\stage\dist\doppler-vpn-setup-0.2.0.exe`.
   the server and to bypass addresses stay, pointing at the old gateway. The
   next start of the service removes them (see the checklist). Until then, the
   tunnel routes are gone and traffic uses the default route.
-- **Autostart is per administrator account.** The installer runs as admin, so
-  the "Start when I sign in" option writes to the Run key of the account that
-  installs (Inno Setup warns about this). Other users of the machine do not get it.
 - **Not in the release pipeline.** The GitHub workflow builds only the Linux
   packages. There is no Windows artifact, signature or update channel yet.
 
@@ -246,8 +243,13 @@ Pending, in order. Each item can be tested before the next:
       entries, and leaves no `Program Files\Doppler VPN` folder. Not a new
       machine: the VM had an earlier install, removed first, so a fresh Windows
       install is still untested.
-- [ ] **6. Signing** of the installer and the programs (needs a code-signing
-      certificate), so SmartScreen stops warning.
+- [ ] **6. Signing** of the installer and the programs, so SmartScreen stops
+      warning. The mechanism is done and checked in the VM with a test
+      certificate: `sign.ps1` signs the programs, and the installer and its
+      uninstaller are signed through Inno Setup. Set `DOPPLER_SIGN_PFX` and
+      `DOPPLER_SIGN_PASS` before `build-installer.bat`; without them the build is
+      unsigned. Still missing: a real code-signing certificate, which is needed
+      before SmartScreen stops warning. A self-signed certificate does not help.
 - [ ] **7. Windows build in `release.yml`,** signed, with a SHA-256 file next to
       the installer.
 - [ ] **8. Client upgrades:** decide how users get new versions and test an
@@ -335,3 +337,7 @@ dropping denied destinations (including vpn mode), and authentication.
 - Reconnect after a network change.
 - Packaging (a `.deb` and a systemd unit) once the protocol is stable.
 - Windows: the checklist in [Checklist](#checklist).
+
+## License
+
+GNU General Public License v3.0. See [LICENSE](LICENSE).

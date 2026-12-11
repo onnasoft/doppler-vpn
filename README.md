@@ -87,6 +87,14 @@ The desktop app has two parts:
   through the server. It is saved in `~/.config/doppler-vpn/excluded-domains.txt`
   each time you press Connect. `-excluded <file>` uses another file. The
   command-line client (`doppler-vpn`) does not read this list.
+- **System tray.** Where the desktop has a tray (KDE, XFCE, Cinnamon, and GNOME
+  with the AppIndicator extension), the window has an icon that shows the state
+  and a menu with *Show window*, *Disconnect* and *Quit*. Closing the window
+  hides it and keeps the program running; the tunnel belongs to `doppler-vpnd`,
+  so it is not affected either way. To quit, use *Quit* in the tray menu. On
+  GNOME without the extension there is no tray icon: close the window only if
+  you will run `pkill doppler-vpn-gui` to stop the program.
+- **Notifications** appear when the connection starts, ends, or fails.
 
 Members of `doppler-vpn` can connect and change the machine's network through
 the service, so add only trusted users:

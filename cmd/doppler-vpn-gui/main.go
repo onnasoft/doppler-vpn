@@ -36,13 +36,20 @@ func main() {
 	user.SetText(a.Preferences().StringWithFallback(prefUser, ""))
 	pass := widget.NewPasswordEntry()
 
+	// Both labels are selectable, so the text of a message can be copied with the
+	// mouse or with Ctrl+C. The copy button below copies the error in one click.
 	state := widget.NewLabel("Disconnected")
+	state.Selectable = true
 	detail := widget.NewLabel("")
+	detail.Selectable = true
 	detail.Wrapping = fyne.TextWrapWord
 
 	connect := widget.NewButton("Connect", nil)
 	disconnect := widget.NewButton("Disconnect", nil)
 	disconnect.Disable()
+	copyError := widget.NewButton("Copy error", func() {
+		w.Clipboard().SetContent(detail.Text)
+	})
 
 	var lastState session.State
 
@@ -122,6 +129,7 @@ func main() {
 		container.NewGridWithColumns(2, connect, disconnect),
 		state,
 		detail,
+		copyError,
 	))
 	w.Resize(fyne.NewSize(520, 360))
 	w.ShowAndRun()

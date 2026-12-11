@@ -4,7 +4,10 @@ package ctl
 
 import (
 	"os"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 // TestLiveServiceConnect drives the installed DopplerVPN service the way the GUI
@@ -16,7 +19,11 @@ func TestLiveServiceConnect(t *testing.T) {
 	if url == "" || user == "" || pass == "" {
 		t.Skip("set DOPPLER_LIVE_URL, DOPPLER_LIVE_USER and DOPPLER_LIVE_PASSWORD to test the live service")
 	}
-	resp, err := Send(DefaultSocket, Request{Cmd: "connect", URL: url, User: user, Password: pass})
+	var exclude []string
+	if v := os.Getenv("DOPPLER_LIVE_EXCLUDE"); v != "" {
+		exclude = strings.Split(v, ",")
+	}
+	resp, err := Send(DefaultSocket, Request{Cmd: "connect", URL: url, User: user, Password: pass, Exclude: exclude})
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -30,6 +37,11 @@ func TestLiveServiceConnect(t *testing.T) {
 		t.Fatalf("status: %v %+v", err, st)
 	}
 	t.Logf("status: %+v", st.Status)
+
+	// Keep the tunnel up for DOPPLER_LIVE_HOLD seconds, so the caller can test it.
+	if secs, err := strconv.Atoi(os.Getenv("DOPPLER_LIVE_HOLD")); err == nil && secs > 0 {
+		time.Sleep(time.Duration(secs) * time.Second)
+	}
 
 	d, err := Send(DefaultSocket, Request{Cmd: "disconnect"})
 	if err != nil || !d.OK {

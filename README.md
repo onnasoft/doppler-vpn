@@ -193,10 +193,6 @@ The installer is written to `dist\stage\dist\doppler-vpn-setup-0.2.0.exe`.
   error but had no visible effect, so it was removed.
 - **A forced stop leaves the route to the server.** A normal stop, from the
   window or the service manager, removes every change. `taskkill /F` does not.
-- **Bypass VPN is not verified on Windows.** The routes are applied with the
-  same code as on Linux, but no test has sent traffic to a bypassed name.
-- **DNS is not verified.** The resolvers are set on the adapter, but no test has
-  checked name resolution through the tunnel.
 - **Tray icon not checked.** The window's tray icon has not been seen on the
   Windows taskbar.
 - **Installer details:** after uninstalling, the empty folder
@@ -218,8 +214,13 @@ Done (checked in a Windows 11 VM, against `vpn.onnasoft.us`):
 
 Pending, in order. Each item can be tested before the next:
 
-- [ ] **1. Bypass and DNS on Windows.** Bypass names leave directly; names
-      resolve through the tunnel.
+- [x] **1. Bypass and DNS on Windows.** Checked in the VM with `example.com` in
+      *Bypass VPN*: its routes are direct (`10.0.2.2`), and a download from it
+      moved the adapter's byte counters by about 300 bytes, against about 7 KB
+      for a download through the tunnel. The adapter's resolvers are
+      `1.1.1.1` and `1.0.0.1`, and a query to `1.1.1.1` moved its counters.
+      The counters show where traffic goes, not packet contents: a packet
+      capture would confirm it.
 - [ ] **2. Clean up after a forced stop.** At service start, remove routes left
       by a previous run (`taskkill /F` cannot leave the machine without a route).
 - [ ] **3. IPv6 off on the adapter,** by a method that works from the service.

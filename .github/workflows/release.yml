@@ -127,6 +127,27 @@ jobs:
           reprepro -b repo export stable
           # reprepro's own db and conf are not served.
           rm -rf repo/conf repo/db repo/incoming
+          # Landing page for the root URL. It is generated here because
+          # rclone sync below would delete anything uploaded by hand.
+          cat > repo/index.html <<'HTML'
+          <!doctype html>
+          <html lang="en">
+          <meta charset="utf-8">
+          <title>OnnaSoft packages</title>
+          <body style="font-family: system-ui, sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.5">
+          <h1>OnnaSoft apt repository</h1>
+          <p>Packages for Debian and Ubuntu (amd64), including <code>doppler-vpn</code>.</p>
+          <pre>sudo install -d -m 0755 /etc/apt/keyrings
+          sudo curl -fsSL -o /etc/apt/keyrings/onnasoft-archive-keyring.gpg \
+            https://packages.onnasoft.us/onnasoft-archive-keyring.gpg
+          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/onnasoft-archive-keyring.gpg] https://packages.onnasoft.us stable main" \
+            | sudo tee /etc/apt/sources.list.d/onnasoft.list
+          sudo apt update
+          sudo apt install doppler-vpn</pre>
+          <p>Source and documentation: <a href="https://github.com/onnasoft/doppler-vpn">github.com/onnasoft/doppler-vpn</a></p>
+          </body>
+          </html>
+          HTML
           ls -R repo
 
       - name: Upload to Cloudflare R2

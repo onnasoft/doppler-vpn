@@ -213,3 +213,92 @@ jobs:
       - name: Install from the public repository
         if: steps.check.outputs.ready == 'true' && github.ref_type == 'tag'
         run: sh packaging/apt/smoke-install.sh
+
+  # The Windows installer. It is built as an artifact only: nothing is published
+  # from here. The programs and the installer are signed when the signing secrets
+  # are set (see packaging/windows/sign.ps1); without them the build is unsigned.
+  #
+  # Extra secrets:
+  #   WINDOWS_SIGN_PFX_BASE64  the code-signing certificate (.pfx), base64-encoded
+  #   WINDOWS_SIGN_PASS        the password of that .pfx
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # cgo for the GUI needs a C compiler; MinGW-w64 from MSYS2 provides one.
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      # Wintun is the TUN driver. The zip is pinned by its SHA-256, so a changed
+      # download fails the build.
+      - name: Fetch Wintun
+        id: wintun
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP "wintun.zip"
+          Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile $zip
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+          if ($hash -ne "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51") {
+            throw "wintun.zip has the wrong SHA-256: $hash"
+          }
+          Expand-Archive -Force $zip (Join-Path $env:RUNNER_TEMP "wintun")
+          $base = Join-Path $env:RUNNER_TEMP "wintun/wintun"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "dll=$base/bin/amd64/wintun.dll"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "license=$base/LICENSE.txt"
+
+      - name: Version
+        id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0+$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Git Bash runs build.sh. Windows paths are passed in mixed form (C:/...),
+      # because go.exe does not understand the /d/... form of the same path.
+      - name: Build the installer
+        shell: bash
+        env:
+          WINTUN_DLL: ${{ steps.wintun.outputs.dll }}
+          WINTUN_LICENSE: ${{ steps.wintun.outputs.license }}
+          VERSION: ${{ steps.version.outputs.version }}
+          SIGN_PFX_BASE64: ${{ secrets.WINDOWS_SIGN_PFX_BASE64 }}
+          DOPPLER_SIGN_PASS: ${{ secrets.WINDOWS_SIGN_PASS }}
+        run: |
+          set -eu
+          OUT=$(cygpath -m "$RUNNER_TEMP/windows")
+          export CC=gcc CXX=g++
+          export PATH="/c/msys64/mingw64/bin:$PATH"
+          sh packaging/windows/build.sh "$VERSION" "$(cygpath -m "$WINTUN_DLL")" "$(cygpath -m "$WINTUN_LICENSE")" "$OUT"
+          if [ -n "$SIGN_PFX_BASE64" ]; then
+            TMP=$(cygpath -u "$RUNNER_TEMP")
+            printf '%s' "$SIGN_PFX_BASE64" | base64 -d > "$TMP/sign.pfx"
+            export DOPPLER_SIGN_PFX=$(cygpath -m "$TMP/sign.pfx")
+            export DOPPLER_SIGN_PASS
+          else
+            echo "::notice::WINDOWS_SIGN_PFX_BASE64 is not set; the installer is not signed."
+          fi
+          cd "$OUT/stage"
+          cmd.exe //c build-installer.bat
+          # Checksum next to the installer, in the format sha256sum -c reads.
+          cd dist
+          sha256sum "doppler-vpn-setup-$VERSION.exe" > "doppler-vpn-setup-$VERSION.exe.sha256"
+          ls -l
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: ${{ runner.temp }}/windows/stage/dist/*
+          if-no-files-found: error

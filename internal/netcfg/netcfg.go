@@ -1,3 +1,20 @@
+// Copyright (C) 2026 Julio Torres
+//
+// This file is part of Doppler VPN.
+//
+// Doppler VPN is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Doppler VPN is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Doppler VPN.  If not, see <https://www.gnu.org/licenses/>.
+
 // Package netcfg sets the address, routes and DNS resolvers of the client while
 // the tunnel is up: ip(8) and /etc/resolv.conf on Linux, netsh and route on
 // Windows. Every change it makes is recorded so Undo can reverse it.

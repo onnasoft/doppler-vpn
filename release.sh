@@ -1,4 +1,21 @@
 #!/bin/sh
+# Copyright (C) 2026 Julio Torres
+#
+# This file is part of Doppler VPN.
+#
+# Doppler VPN is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# Doppler VPN is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with Doppler VPN.  If not, see <https://www.gnu.org/licenses/>.
+
 # Publishes a new doppler-vpn release. It tags the current commit and pushes the
 # tag; the release workflow (.github/workflows/release.yml) then builds the .deb,
 # signs the apt repository and uploads it to packages.onnasoft.us.

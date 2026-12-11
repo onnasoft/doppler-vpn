@@ -176,4 +176,7 @@ jobs:
         # and sync would delete a package that another run uploaded meanwhile.
         # The indexes are rebuilt from the whole pool on each run, so a missed
         # entry is fixed by the next publish.
-        run: rclone copy repo "r2:${R2_BUCKET}" --checksum --progress
+        # No --checksum: with it rclone compared the stored checksums and kept an
+        # old Packages.gz in the bucket (see the v0.1.3 publish). Without it, a
+        # file whose size or time differs is uploaded again.
+        run: rclone copy repo "r2:${R2_BUCKET}" --progress

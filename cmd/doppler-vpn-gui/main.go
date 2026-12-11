@@ -291,12 +291,20 @@ func main() {
 	// doppler-vpnd, so hiding or closing the window never changes it.
 	if desk, ok := a.(desktop.App); ok {
 		w.SetCloseIntercept(func() { w.Hide() })
+		// The tray icon is set only when the state changes. Fyne applies the
+		// first one itself, once the tray is ready (from the app icon); calling
+		// SetSystemTrayIcon before that fails with "tray not ready yet".
+		a.SetIcon(theme.CancelIcon())
+		shown := session.Disconnected
 		tray = func(st session.Status) {
-			icon := theme.CancelIcon()
-			if st.State == session.Connected {
-				icon = theme.ConfirmIcon()
+			if st.State != shown {
+				icon := theme.CancelIcon()
+				if st.State == session.Connected {
+					icon = theme.ConfirmIcon()
+				}
+				desk.SetSystemTrayIcon(icon)
+				shown = st.State
 			}
-			desk.SetSystemTrayIcon(icon)
 			status := fyne.NewMenuItem(stateText(st), nil)
 			status.Disabled = true
 			desk.SetSystemTrayMenu(fyne.NewMenu("Doppler VPN",

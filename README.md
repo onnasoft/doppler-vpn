@@ -194,8 +194,6 @@ The installer is written to `dist\stage\dist\doppler-vpn-setup-0.2.0.exe`.
   the server and to bypass addresses stay, pointing at the old gateway. The
   next start of the service removes them (see the checklist). Until then, the
   tunnel routes are gone and traffic uses the default route.
-- **Tray icon not checked.** The window's tray icon has not been seen on the
-  Windows taskbar.
 - **Installer details:** after uninstalling, the empty folder
   `Program Files\Doppler VPN` may remain. The Start menu shortcut was not
   checked on a clean machine.
@@ -234,7 +232,12 @@ Pending, in order. Each item can be tested before the next:
       seconds; after it, none in 77 seconds. The client also drops non-IPv4
       packets before sending them, which covers the short window before the
       binding is off (`TestIsIPv4`).
-- [ ] **4. Tray icon** checked on a Windows taskbar, with the window closed.
+- [x] **4. Tray icon** checked on a Windows taskbar, with the window closed.
+      The icon appears in the notification area (disconnected state). Closing
+      the window hides it and the process keeps running; *Show window* brings it
+      back; *Quit* in the tray menu ends the process. The first icon update used
+      to fail with "tray not ready yet" and is now made after the tray starts.
+      Not yet seen: the connected-state icon, changed during a live session.
 - [ ] **5. Installer finished:** real version from the build, Start menu shortcut
       checked on a clean machine, empty `Program Files\Doppler VPN` removed.
 - [ ] **6. Signing** of the installer and the programs (needs a code-signing

@@ -144,8 +144,7 @@ jobs:
           reprepro -b repo export stable
           # reprepro's own db and conf are not served.
           rm -rf repo/conf repo/db repo/incoming
-          # Landing page for the root URL. It is generated here because
-          # rclone sync below would delete anything uploaded by hand.
+          # Landing page for the root URL, generated with the rest of the repo.
           cat > repo/index.html <<'HTML'
           <!doctype html>
           <html lang="en">
@@ -176,4 +175,9 @@ jobs:
           RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
           RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
-        run: rclone sync repo "r2:${R2_BUCKET}" --checksum --progress
+        # copy, not sync: it never deletes objects in the bucket. Several
+        # repositories publish to this bucket (doppler-vpn now, doppler later),
+        # and sync would delete a package that another run uploaded meanwhile.
+        # The indexes are rebuilt from the whole pool on each run, so a missed
+        # entry is fixed by the next publish.
+        run: rclone copy repo "r2:${R2_BUCKET}" --checksum --progress

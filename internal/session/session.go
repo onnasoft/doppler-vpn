@@ -118,7 +118,7 @@ func (m *Manager) Connect(ctx context.Context, p Params) error {
 		s.Conn.Close()
 		return fail(err)
 	}
-	setup, err := m.deps.Apply(netcfg.Config{TunName: p.TUN, Address: s.Address, ServerIP: s.Server})
+	setup, err := m.deps.Apply(netcfg.Config{TunName: p.TUN, Address: s.Address, ServerIP: s.Server, DNS: netcfg.PublicResolvers})
 	if err != nil {
 		s.Conn.Close()
 		dev.Close()

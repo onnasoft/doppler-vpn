@@ -69,7 +69,7 @@ func main() {
 	}
 	log.Printf("connected: address %s", s.Address)
 
-	setup, err := netcfg.Apply(netcfg.Config{TunName: *name, Address: s.Address, ServerIP: s.Server})
+	setup, err := netcfg.Apply(netcfg.Config{TunName: *name, Address: s.Address, ServerIP: s.Server, DNS: netcfg.PublicResolvers})
 	if err != nil {
 		s.Conn.Close()
 		log.Fatal(err)

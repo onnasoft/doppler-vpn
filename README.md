@@ -71,7 +71,10 @@ The desktop app has two parts:
   and is `0660`, so only its members can use it.
 - **`doppler-vpn-gui`**, a window (Fyne) where you save servers, choose one,
   enter your password, and connect or disconnect. It runs as your user, not as
-  root. Each saved server keeps a name, the URL and the user name in
+  root. The server URL can be only the host, for example
+  `https://vpn.onnasoft.us`; the client adds the CONNECT-IP path. **New server**
+  clears the fields to add another server while one is selected. Each saved
+  server keeps a name, the URL and the user name in
   `~/.config/doppler-vpn/profiles.json` (mode `0600`). The password is never
   saved. The window opens with the server you used last. `-profiles <file>`
   uses another file.

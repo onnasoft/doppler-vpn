@@ -40,7 +40,7 @@ type Session struct {
 
 // Dial connects to the proxy and waits for the address it assigns.
 func Dial(ctx context.Context, o Options) (*Session, error) {
-	tmpl, err := uritemplate.New(withPort(o.Template))
+	tmpl, err := uritemplate.New(normalizeTemplate(o.Template))
 	if err != nil {
 		return nil, fmt.Errorf("template: %w", err)
 	}
@@ -96,15 +96,26 @@ func Dial(ctx context.Context, o Options) (*Session, error) {
 	return &Session{Conn: conn, Address: assigned[0].IPPrefix, Server: server}, nil
 }
 
-// withPort adds the default HTTPS port when the template has none. The server
-// checks the request's :authority against its own template, which always
-// carries the port, so a URL without one would be rejected with 400.
-func withPort(template string) string {
+// defaultPath is the CONNECT-IP path of the Doppler server.
+const defaultPath = "/.well-known/masque/ip/"
+
+// normalizeTemplate completes a server URL typed by the user. An https URL
+// without a path gets the CONNECT-IP path, so https://vpn.example.com works.
+// It also adds the default HTTPS port when there is none: the server checks
+// the request's :authority against its own template, which always carries the
+// port, so a URL without one would be rejected with 400.
+func normalizeTemplate(template string) string {
 	u, err := url.Parse(template)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.Port() != "" {
+	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return template
 	}
-	u.Host = net.JoinHostPort(u.Hostname(), "443")
+	if u.Path == "" || u.Path == "/" {
+		u.Path = defaultPath
+		u.RawPath = ""
+	}
+	if u.Port() == "" {
+		u.Host = net.JoinHostPort(u.Hostname(), "443")
+	}
 	return u.String()
 }
 

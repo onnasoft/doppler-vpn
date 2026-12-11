@@ -117,6 +117,16 @@ func main() {
 		w.Clipboard().SetContent(detail.Text)
 	})
 
+	// New clears the selection and the fields, so a new server can be typed even
+	// when another one is selected. Saved servers are not changed.
+	newServer := widget.NewButton("New server", func() {
+		selectProfile("")
+		fill(profiles.Profile{})
+		a.Preferences().RemoveValue(prefLast)
+		detail.SetText("")
+		w.Canvas().Focus(nameEntry)
+	})
+
 	save := widget.NewButton("Save server", func() {
 		p := profiles.Profile{
 			Name: strings.TrimSpace(nameEntry.Text),
@@ -236,7 +246,7 @@ func main() {
 	)
 	w.SetContent(container.NewVBox(
 		form,
-		container.NewGridWithColumns(2, save, del),
+		container.NewGridWithColumns(3, newServer, save, del),
 		container.NewGridWithColumns(2, connect, disconnect),
 		state,
 		detail,

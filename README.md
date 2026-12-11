@@ -205,6 +205,35 @@ The installer is written to `dist\stage\dist\doppler-vpn-setup-0.2.0.exe`.
 - **Not in the release pipeline.** The GitHub workflow builds only the Linux
   packages. There is no Windows artifact, signature or update channel yet.
 
+### Checklist
+
+Done (checked in a Windows 11 VM, against `vpn.onnasoft.us`):
+
+- [x] CLI connects and configures the Wintun adapter; routes are reversed on exit
+- [x] Service `DopplerVPN` runs and answers on the named pipe
+- [x] Route test on a real adapter passes (`DOPPLER_NETCFG_WINDOWS_TEST=1`)
+- [x] Live connect and disconnect through the service
+- [x] Window connects, disconnects and sends notifications
+- [x] Installer: silent install, upgrade, uninstall
+
+Pending, in order. Each item can be tested before the next:
+
+- [ ] **1. Bypass and DNS on Windows.** Bypass names leave directly; names
+      resolve through the tunnel.
+- [ ] **2. Clean up after a forced stop.** At service start, remove routes left
+      by a previous run (`taskkill /F` cannot leave the machine without a route).
+- [ ] **3. IPv6 off on the adapter,** by a method that works from the service.
+      The server log then shows only IPv4.
+- [ ] **4. Tray icon** checked on a Windows taskbar, with the window closed.
+- [ ] **5. Installer finished:** real version from the build, Start menu shortcut
+      checked on a clean machine, empty `Program Files\Doppler VPN` removed.
+- [ ] **6. Signing** of the installer and the programs (needs a code-signing
+      certificate), so SmartScreen stops warning.
+- [ ] **7. Windows build in `release.yml`,** signed, with a SHA-256 file next to
+      the installer.
+- [ ] **8. Client upgrades:** decide how users get new versions and test an
+      upgrade from the previous release.
+
 Tests that change the machine are off by default. `DOPPLER_NETCFG_WINDOWS_TEST=1`
 runs the route test in `internal/netcfg`, which needs Administrator rights.
 `DOPPLER_LIVE_URL`, `DOPPLER_LIVE_USER` and `DOPPLER_LIVE_PASSWORD` run the live
@@ -286,5 +315,4 @@ dropping denied destinations (including vpn mode), and authentication.
 - IPv6.
 - Reconnect after a network change.
 - Packaging (a `.deb` and a systemd unit) once the protocol is stable.
-- Windows: sign the installer; fix the gaps listed in [Windows](#windows);
-  add the Windows build to the release workflow.
+- Windows: the checklist in [Checklist](#checklist).

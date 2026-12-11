@@ -15,8 +15,9 @@ Working end to end in the container test (see [Tests](#tests)). Limits:
 - **IPv4 only.** IPv6 packets are dropped on both ends.
 - **No DNS configuration.** The client keeps its own resolver. The DNS option of
   CONNECT-IP (draft-ietf-masque-connect-ip-dns) is not used yet.
-- **Linux only**, and it needs `CAP_NET_ADMIN` (run as root, or grant the
-  capability).
+- **Linux and Windows.** Linux needs `CAP_NET_ADMIN` (run as root, or grant the
+  capability). Windows needs Administrator rights and is in testing; see
+  [Windows](#windows).
 - **Full tunnel, with bypass names.** Every IPv4 destination goes through the
   server, except the server's own address and the addresses of the names in
   *Bypass VPN* (below). Bypass works by address: a name is resolved when the
@@ -126,6 +127,89 @@ docker run --rm -v "$PWD":/src:ro -v doppler-vpn-gomod:/go/pkg/mod \
   cd /src && go build -buildvcs=false -o /out/doppler-vpn-gui ./cmd/doppler-vpn-gui'
 ```
 
+## Windows
+
+The Windows client is in testing. It was run against `vpn.onnasoft.us` in a
+Windows 11 virtual machine (VirtualBox), not on a physical machine.
+
+### What is in place
+
+- **`doppler-vpn.exe`**, the command-line client. It creates a Wintun adapter,
+  sets its address, MTU 1280, DNS resolvers and routes (`0.0.0.0/1` and
+  `128.0.0.0/1` through the tunnel, and a direct route to the server), and
+  reverses them when it exits.
+- **`doppler-vpnd.exe`**, the service `DopplerVPN` (runs as LocalSystem). It
+  is installed with `doppler-vpnd.exe install` and removed with `remove`. It
+  answers the window on the named pipe `\\.\pipe\doppler-vpn`. The pipe is open
+  to SYSTEM, Administrators and interactive users; other accounts cannot connect.
+  Its log is `%ProgramData%\doppler-vpn\doppler-vpnd.log`.
+- **`doppler-vpn-gui.exe`**, the window. It connects, disconnects, shows the
+  state and sends Windows notifications. It needs OpenGL: in a VM, enable 3D
+  acceleration.
+- **Installer** `packaging/windows/doppler-vpn.iss` (Inno Setup 7). It installs
+  the three programs and `wintun.dll` to `Program Files\Doppler VPN`, registers
+  and starts the service, and adds Start menu and optional desktop shortcuts and
+  a sign-in option. An upgrade stops the service first. Uninstalling closes the
+  window, stops and removes the service, and deletes the files.
+
+Checked in the VM: connection through the installed service with a live
+server, a tunnel that carries traffic (a page fetched through it), the window
+connecting and disconnecting, a silent install, an upgrade over an existing
+install, and a silent uninstall.
+
+### Build
+
+The Windows files are built on Linux. `wintun.dll` comes from
+<https://www.wintun.net> (version 0.14.1 was used; its SHA-256 is
+`e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce`):
+
+```sh
+# The window needs cgo: use a Windows cross compiler, for example llvm-mingw.
+CC=x86_64-w64-mingw32-clang CXX=x86_64-w64-mingw32-clang++ \
+  packaging/windows/build.sh 0.2.0 wintun.dll wintun-LICENSE.txt dist
+```
+
+This writes `dist/stage`, with the programs and the Inno Setup script. On
+Windows, with Inno Setup 6 or later installed, compile the installer there:
+
+```bat
+cd dist\stage
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=0.2.0 doppler-vpn.iss
+```
+
+The installer is written to `dist\stage\dist\doppler-vpn-setup-0.2.0.exe`.
+`MyAppVersion` defaults to `0.0.0` if it is not passed.
+
+### Known gaps
+
+- **Not signed.** Windows SmartScreen warns about the installer until it is
+  signed with a code-signing certificate.
+- **`wintun.dll` must sit next to `doppler-vpnd.exe`.** The installer does this.
+  Without it the service starts but refuses to connect, and the window shows
+  the load error.
+- **IPv6 is not disabled on the adapter.** The server drops IPv6 and multicast
+  packets (about 30 to 50 messages per connection in the log). Linux turns IPv6
+  off on the interface; on Windows, `Disable-NetAdapterBinding` ran without
+  error but had no visible effect, so it was removed.
+- **A forced stop leaves the route to the server.** A normal stop, from the
+  window or the service manager, removes every change. `taskkill /F` does not.
+- **Bypass VPN is not verified on Windows.** The routes are applied with the
+  same code as on Linux, but no test has sent traffic to a bypassed name.
+- **DNS is not verified.** The resolvers are set on the adapter, but no test has
+  checked name resolution through the tunnel.
+- **Tray icon not checked.** The window's tray icon has not been seen on the
+  Windows taskbar.
+- **Installer details:** after uninstalling, the empty folder
+  `Program Files\Doppler VPN` may remain. The Start menu shortcut was not
+  checked on a clean machine.
+- **Not in the release pipeline.** The GitHub workflow builds only the Linux
+  packages. There is no Windows artifact, signature or update channel yet.
+
+Tests that change the machine are off by default. `DOPPLER_NETCFG_WINDOWS_TEST=1`
+runs the route test in `internal/netcfg`, which needs Administrator rights.
+`DOPPLER_LIVE_URL`, `DOPPLER_LIVE_USER` and `DOPPLER_LIVE_PASSWORD` run the live
+service test in `internal/ctl`, against a real server.
+
 ## Use
 
 ```sh
@@ -188,8 +272,13 @@ dropping denied destinations (including vpn mode), and authentication.
   packets and configures the interface.
 - The TUN package is copied from the `doppler` module (`internal/tun`). Keep
   the two copies in step.
-- Configuration uses `ip(8)`. It is simple to audit, and every change is
-  reversed on exit.
+- Configuration uses `ip(8)` on Linux and `netsh` and `route.exe` on Windows
+  (`internal/netcfg`). The route to the server comes from `ip route get` on
+  Linux and from `GetBestRoute` on Windows. Every change is reversed on exit.
+- The control channel is a Unix socket on Linux and a named pipe on Windows
+  (`internal/ctl`). The request and response format is the same on both.
+- The Windows TUN device uses the Wintun driver through `golang.org/x/sys/windows`,
+  without extra dependencies (`internal/tun`).
 
 ## Roadmap
 
@@ -197,3 +286,5 @@ dropping denied destinations (including vpn mode), and authentication.
 - IPv6.
 - Reconnect after a network change.
 - Packaging (a `.deb` and a systemd unit) once the protocol is stable.
+- Windows: sign the installer; fix the gaps listed in [Windows](#windows);
+  add the Windows build to the release workflow.

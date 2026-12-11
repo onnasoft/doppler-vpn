@@ -110,6 +110,22 @@ jobs:
           mkdir -p repo
           gpg --batch --yes --export > repo/onnasoft-archive-keyring.gpg
 
+      # The repository is rebuilt from its .deb files on every run, so keep the
+      # versions already published. Otherwise each publish would drop the others.
+      - name: Fetch packages already published
+        if: steps.check.outputs.ready == 'true'
+        env:
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+        run: |
+          mkdir -p published
+          rclone copy "r2:${R2_BUCKET}/pool" published --include "*.deb" || echo "nothing published yet"
+          find published -name '*.deb' -exec echo "already published: {}" \;
+
       - name: Build apt repository
         if: steps.check.outputs.ready == 'true'
         run: |
@@ -123,6 +139,7 @@ jobs:
           SignWith: yes
           Description: Doppler VPN packages
           EOF
+          find published -name '*.deb' -exec cp -n {} debs/ \;
           reprepro -b repo includedeb stable debs/*.deb
           reprepro -b repo export stable
           # reprepro's own db and conf are not served.

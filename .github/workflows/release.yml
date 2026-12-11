@@ -81,7 +81,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: packaging/apt
+          sparse-checkout: |
+            packaging/apt
 
       - name: Check secrets
         id: check
@@ -90,6 +91,12 @@ jobs:
              && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_BUCKET" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
+            # A release tag must reach the repository. Without the secrets the
+            # run fails here instead of looking successful.
+            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+              echo "::error::Publish secrets are not set; the tag ${GITHUB_REF_NAME} cannot be published."
+              exit 1
+            fi
             echo "::notice::Publish secrets are not set; skipping the apt repository upload."
             echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
@@ -179,4 +186,30 @@ jobs:
         # No --checksum: with it rclone compared the stored checksums and kept an
         # old Packages.gz in the bucket (see the v0.1.3 publish). Without it, a
         # file whose size or time differs is uploaded again.
-        run: rclone copy repo "r2:${R2_BUCKET}" --progress
+        run: |
+          # Cache-Control: the CDN must not keep an old index (see the v0.1.3 publish).
+          rclone copy repo "r2:${R2_BUCKET}" --progress --header-upload "Cache-Control: no-cache"
+
+      # The repository is checked the way a client sees it. The CDN can serve an
+      # older copy for a while, so the check is retried before it fails.
+      - name: Verify the public repository
+        if: steps.check.outputs.ready == 'true'
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=""
+          if [ "$REF_TYPE" = "tag" ]; then version=${REF_NAME#v}; fi
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if sh packaging/apt/verify.sh https://packages.onnasoft.us $version; then
+              echo "verified on attempt $attempt"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::the public repository does not match this release"
+          exit 1
+
+      - name: Install from the public repository
+        if: steps.check.outputs.ready == 'true' && github.ref_type == 'tag'
+        run: sh packaging/apt/smoke-install.sh

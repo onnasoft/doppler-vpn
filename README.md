@@ -69,9 +69,12 @@ The desktop app has two parts:
   device, changes the routes, and answers the window on a control socket at
   `/run/doppler-vpn/control.sock`. The socket belongs to the group `doppler-vpn`
   and is `0660`, so only its members can use it.
-- **`doppler-vpn-gui`**, a window (Fyne) where you enter the server URL, your
-  user name and password, and connect or disconnect. It runs as your user, not
-  as root. It remembers the URL and the user name, never the password.
+- **`doppler-vpn-gui`**, a window (Fyne) where you save servers, choose one,
+  enter your password, and connect or disconnect. It runs as your user, not as
+  root. Each saved server keeps a name, the URL and the user name in
+  `~/.config/doppler-vpn/profiles.json` (mode `0600`). The password is never
+  saved. The window opens with the server you used last. `-profiles <file>`
+  uses another file.
 
 Members of `doppler-vpn` can connect and change the machine's network through
 the service, so add only trusted users:

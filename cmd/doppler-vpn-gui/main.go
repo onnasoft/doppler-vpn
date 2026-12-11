@@ -1,10 +1,14 @@
 // Command doppler-vpn-gui is the desktop window of the Doppler VPN client. It
 // does not touch the network: it sends the settings to doppler-vpnd over the
-// control socket. The URL and user name are remembered; the password is not.
+// control socket. The saved servers (name, URL and user name) are kept in a
+// file in the user's configuration directory; the password is never saved.
 package main
 
 import (
 	"flag"
+	"log"
+	"net/url"
+	"strings"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -14,27 +18,40 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/onnasoft/doppler-vpn/internal/ctl"
+	"github.com/onnasoft/doppler-vpn/internal/profiles"
 	"github.com/onnasoft/doppler-vpn/internal/session"
 )
 
+// Preferences from the first version, which kept one server. They are moved
+// into the profiles file once and then removed.
 const (
-	prefURL  = "server_url"
-	prefUser = "user"
+	prefLegacyURL  = "server_url"
+	prefLegacyUser = "user"
+	prefLast       = "last_profile"
 )
 
 func main() {
 	socket := flag.String("socket", "/run/doppler-vpn/control.sock", "control socket of doppler-vpnd")
+	profilesFile := flag.String("profiles", "", "file with the saved servers (default: doppler-vpn/profiles.json in the user's configuration directory)")
 	flag.Parse()
+
+	path := *profilesFile
+	if path == "" {
+		var err error
+		path, err = profiles.DefaultPath()
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
+	store := profiles.NewStore(path)
 
 	a := app.NewWithID("com.onnasoft.dopplervpn")
 	w := a.NewWindow("Doppler VPN")
 
-	url := widget.NewEntry()
-	url.SetPlaceHolder("https://vpn.example.com:443/.well-known/masque/ip/")
-	url.SetText(a.Preferences().StringWithFallback(prefURL, ""))
-	user := widget.NewEntry()
-	user.SetText(a.Preferences().StringWithFallback(prefUser, ""))
-	pass := widget.NewPasswordEntry()
+	list, loadErr := store.Load()
+	if loadErr == nil && len(list) == 0 {
+		list = migrateLegacy(a, store)
+	}
 
 	// Both labels are selectable, so the text of a message can be copied with the
 	// mouse or with Ctrl+C. The copy button below copies the error in one click.
@@ -43,12 +60,105 @@ func main() {
 	detail := widget.NewLabel("")
 	detail.Selectable = true
 	detail.Wrapping = fyne.TextWrapWord
+	if loadErr != nil {
+		detail.SetText("Cannot read the saved servers: " + loadErr.Error())
+	}
+
+	server := widget.NewSelect(profiles.Names(list), nil)
+	server.PlaceHolder = "Choose a saved server"
+	nameEntry := widget.NewEntry()
+	nameEntry.SetPlaceHolder("for example Home")
+	urlEntry := widget.NewEntry()
+	urlEntry.SetPlaceHolder("https://vpn.example.com:443/.well-known/masque/ip/")
+	userEntry := widget.NewEntry()
+	pass := widget.NewPasswordEntry()
+
+	fill := func(p profiles.Profile) {
+		nameEntry.SetText(p.Name)
+		urlEntry.SetText(p.URL)
+		userEntry.SetText(p.User)
+	}
+
+	// loading stops the selector's change handler from running when the window
+	// itself changes the selection.
+	loading := false
+	selectProfile := func(name string) {
+		loading = true
+		server.SetOptions(profiles.Names(list))
+		if name == "" {
+			server.ClearSelected()
+		} else {
+			server.SetSelected(name)
+		}
+		loading = false
+	}
+
+	if last := a.Preferences().StringWithFallback(prefLast, ""); last != "" {
+		if p, ok := profiles.Find(list, last); ok {
+			selectProfile(p.Name)
+			fill(p)
+		}
+	}
+
+	server.OnChanged = func(name string) {
+		if loading {
+			return
+		}
+		if p, ok := profiles.Find(list, name); ok {
+			fill(p)
+			a.Preferences().SetString(prefLast, p.Name)
+		}
+	}
 
 	connect := widget.NewButton("Connect", nil)
 	disconnect := widget.NewButton("Disconnect", nil)
 	disconnect.Disable()
 	copyError := widget.NewButton("Copy error", func() {
 		w.Clipboard().SetContent(detail.Text)
+	})
+
+	save := widget.NewButton("Save server", func() {
+		p := profiles.Profile{
+			Name: strings.TrimSpace(nameEntry.Text),
+			URL:  strings.TrimSpace(urlEntry.Text),
+			User: strings.TrimSpace(userEntry.Text),
+		}
+		if err := profiles.Validate(p); err != nil {
+			dialog.ShowInformation("Invalid server", err.Error(), w)
+			return
+		}
+		next := profiles.Upsert(list, p)
+		if err := store.Save(next); err != nil {
+			dialog.ShowError(err, w)
+			return
+		}
+		list = next
+		a.Preferences().SetString(prefLast, p.Name)
+		selectProfile(p.Name)
+		detail.SetText("Saved " + p.Name + ".")
+	})
+
+	del := widget.NewButton("Delete server", func() {
+		name := server.Selected
+		if name == "" {
+			dialog.ShowInformation("No server selected", "Choose a saved server to delete.", w)
+			return
+		}
+		dialog.ShowConfirm("Delete server", "Delete "+name+" from the saved servers?", func(ok bool) {
+			if !ok {
+				return
+			}
+			next := profiles.Remove(list, name)
+			if err := store.Save(next); err != nil {
+				dialog.ShowError(err, w)
+				return
+			}
+			list = next
+			a.Preferences().RemoveValue(prefLast)
+			selectProfile("")
+			fill(profiles.Profile{})
+			detail.SetText("Deleted " + name + ".")
+		}, w)
 	})
 
 	var lastState session.State
@@ -69,15 +179,13 @@ func main() {
 	}
 
 	connect.OnTapped = func() {
-		if url.Text == "" || user.Text == "" || pass.Text == "" {
+		if urlEntry.Text == "" || userEntry.Text == "" || pass.Text == "" {
 			dialog.ShowInformation("Missing data", "Enter the server URL, the user and the password.", w)
 			return
 		}
-		a.Preferences().SetString(prefURL, url.Text)
-		a.Preferences().SetString(prefUser, user.Text)
 		connect.Disable()
 		state.SetText("Connecting...")
-		req := ctl.Request{Cmd: "connect", URL: url.Text, User: user.Text, Password: pass.Text}
+		req := ctl.Request{Cmd: "connect", URL: urlEntry.Text, User: userEntry.Text, Password: pass.Text}
 		pass.SetText("")
 		go func() {
 			resp, err := ctl.Send(*socket, req)
@@ -120,19 +228,51 @@ func main() {
 	}()
 
 	form := widget.NewForm(
-		widget.NewFormItem("Server URL", url),
-		widget.NewFormItem("User", user),
+		widget.NewFormItem("Saved server", server),
+		widget.NewFormItem("Name", nameEntry),
+		widget.NewFormItem("Server URL", urlEntry),
+		widget.NewFormItem("User", userEntry),
 		widget.NewFormItem("Password", pass),
 	)
 	w.SetContent(container.NewVBox(
 		form,
+		container.NewGridWithColumns(2, save, del),
 		container.NewGridWithColumns(2, connect, disconnect),
 		state,
 		detail,
 		copyError,
 	))
-	w.Resize(fyne.NewSize(520, 360))
+	w.Resize(fyne.NewSize(560, 560))
 	w.ShowAndRun()
+}
+
+// migrateLegacy turns the server remembered by the first version into a saved
+// profile. It returns the resulting list and removes the old preferences.
+func migrateLegacy(a fyne.App, store *profiles.Store) []profiles.Profile {
+	prefs := a.Preferences()
+	raw := prefs.StringWithFallback(prefLegacyURL, "")
+	if raw == "" {
+		return nil
+	}
+	p := profiles.Profile{Name: hostName(raw), URL: raw, User: prefs.StringWithFallback(prefLegacyUser, "")}
+	prefs.RemoveValue(prefLegacyURL)
+	prefs.RemoveValue(prefLegacyUser)
+	if profiles.Validate(p) != nil {
+		return nil
+	}
+	list := profiles.Upsert(nil, p)
+	if err := store.Save(list); err != nil {
+		log.Printf("saving migrated server: %v", err)
+	}
+	return list
+}
+
+func hostName(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return "default"
+	}
+	return u.Hostname()
 }
 
 func stateText(st session.Status) string {

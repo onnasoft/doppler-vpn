@@ -1,0 +1,141 @@
+name: release
+
+# Builds doppler-vpn .deb packages and publishes them as an apt repository.
+#
+# Runs on tags v* (for example v0.1.0) and on manual dispatch. The publish job
+# only runs when the secrets below are set, so a build without them still
+# produces the .deb as an artifact.
+#
+# Secrets (repository settings > secrets):
+#   APT_GPG_PRIVATE_KEY  ASCII-armored private key used to sign the repository
+#   R2_ACCOUNT_ID        Cloudflare account id (the R2 endpoint is derived from it)
+#   R2_ACCESS_KEY_ID     R2 API token key id, write access to the bucket
+#   R2_SECRET_ACCESS_KEY R2 API token secret
+#   R2_BUCKET            bucket name, for example doppler-packages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl-dev libegl-dev libx11-dev libxcursor-dev libxrandr-dev \
+            libxinerama-dev libxi-dev libxxf86vm-dev libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev pkg-config
+
+      - name: Test
+        run: go test -race -count=1 ./internal/...
+
+      - name: Build binaries
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/doppler-vpnd ./cmd/doppler-vpnd
+          go build -trimpath -ldflags="-s -w" -o dist/doppler-vpn-gui ./cmd/doppler-vpn-gui
+
+      - name: Version
+        id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0+$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build .deb
+        run: |
+          sh packaging/deb/build.sh "${{ steps.version.outputs.version }}" \
+            dist/doppler-vpnd dist/doppler-vpn-gui dist/deb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist/deb/*.deb
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    env:
+      APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - name: Check secrets
+        id: check
+        run: |
+          if [ -n "$APT_GPG_PRIVATE_KEY" ] && [ -n "$R2_ACCOUNT_ID" ] && [ -n "$R2_ACCESS_KEY_ID" ] \
+             && [ -n "$R2_SECRET_ACCESS_KEY" ] && [ -n "$R2_BUCKET" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Publish secrets are not set; skipping the apt repository upload."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/download-artifact@v4
+        if: steps.check.outputs.ready == 'true'
+        with:
+          name: deb
+          path: debs
+
+      - name: Install tools
+        if: steps.check.outputs.ready == 'true'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends reprepro rclone gnupg
+
+      - name: Import signing key
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          # Keep the public key for clients to install into /etc/apt/keyrings.
+          mkdir -p repo
+          gpg --batch --yes --export > repo/doppler-archive-keyring.gpg
+
+      - name: Build apt repository
+        if: steps.check.outputs.ready == 'true'
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -p repo/conf
+          cat > repo/conf/distributions <<'EOF'
+          Codename: stable
+          Suite: stable
+          Components: main
+          Architectures: amd64
+          SignWith: yes
+          Description: Doppler VPN packages
+          EOF
+          reprepro -b repo includedeb stable debs/*.deb
+          reprepro -b repo export stable
+          # reprepro's own db and conf are not served.
+          rm -rf repo/conf repo/db repo/incoming
+          ls -R repo
+
+      - name: Upload to Cloudflare R2
+        if: steps.check.outputs.ready == 'true'
+        env:
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+        run: rclone sync repo "r2:${R2_BUCKET}" --checksum --progress

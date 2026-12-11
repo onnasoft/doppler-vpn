@@ -86,3 +86,5 @@ Filename: "{app}\doppler-vpnd.exe"; Parameters: "remove"; Flags: runhidden waitu
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commonappdata}\doppler-vpn"
+; The folder itself stays only if something else was left in it.
+Type: dirifempty; Name: "{app}"

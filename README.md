@@ -194,9 +194,9 @@ The installer is written to `dist\stage\dist\doppler-vpn-setup-0.2.0.exe`.
   the server and to bypass addresses stay, pointing at the old gateway. The
   next start of the service removes them (see the checklist). Until then, the
   tunnel routes are gone and traffic uses the default route.
-- **Installer details:** after uninstalling, the empty folder
-  `Program Files\Doppler VPN` may remain. The Start menu shortcut was not
-  checked on a clean machine.
+- **Autostart is per administrator account.** The installer runs as admin, so
+  the "Start when I sign in" option writes to the Run key of the account that
+  installs (Inno Setup warns about this). Other users of the machine do not get it.
 - **Not in the release pipeline.** The GitHub workflow builds only the Linux
   packages. There is no Windows artifact, signature or update channel yet.
 
@@ -238,8 +238,14 @@ Pending, in order. Each item can be tested before the next:
       back; *Quit* in the tray menu ends the process. The first icon update used
       to fail with "tray not ready yet" and is now made after the tray starts.
       Not yet seen: the connected-state icon, changed during a live session.
-- [ ] **5. Installer finished:** real version from the build, Start menu shortcut
-      checked on a clean machine, empty `Program Files\Doppler VPN` removed.
+- [x] **5. Installer finished.** `build-installer.bat` passes the version from
+      `build.sh` to Inno Setup. Checked in the VM with 0.2.1: silent install
+      returns 0, the service is RUNNING, Apps shows 0.2.1, the Start menu has
+      *Doppler VPN* and its uninstall shortcut, and the desktop has an icon.
+      Silent uninstall returns 0, removes the service and the Start menu
+      entries, and leaves no `Program Files\Doppler VPN` folder. Not a new
+      machine: the VM had an earlier install, removed first, so a fresh Windows
+      install is still untested.
 - [ ] **6. Signing** of the installer and the programs (needs a code-signing
       certificate), so SmartScreen stops warning.
 - [ ] **7. Windows build in `release.yml`,** signed, with a SHA-256 file next to

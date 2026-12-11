@@ -11,7 +11,7 @@ name: release
 #   R2_ACCOUNT_ID        Cloudflare account id (the R2 endpoint is derived from it)
 #   R2_ACCESS_KEY_ID     R2 API token key id, write access to the bucket
 #   R2_SECRET_ACCESS_KEY R2 API token secret
-#   R2_BUCKET            bucket name, for example doppler-packages
+#   R2_BUCKET            bucket name, for example onnasoft-packages
 
 on:
   push:
@@ -108,7 +108,7 @@ jobs:
           printf '%s' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
           # Keep the public key for clients to install into /etc/apt/keyrings.
           mkdir -p repo
-          gpg --batch --yes --export > repo/doppler-archive-keyring.gpg
+          gpg --batch --yes --export > repo/onnasoft-archive-keyring.gpg
 
       - name: Build apt repository
         if: steps.check.outputs.ready == 'true'

@@ -33,3 +33,7 @@ func groupID(name string) int {
 }
 
 func removeSocket(path string) { os.Remove(path) }
+
+// recoverLeftovers is a no-op on Linux: the routes and the TUN device are
+// removed with the process, as the kernel does for them.
+func recoverLeftovers() {}

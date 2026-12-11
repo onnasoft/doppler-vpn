@@ -191,8 +191,10 @@ The installer is written to `dist\stage\dist\doppler-vpn-setup-0.2.0.exe`.
   packets (about 30 to 50 messages per connection in the log). Linux turns IPv6
   off on the interface; on Windows, `Disable-NetAdapterBinding` ran without
   error but had no visible effect, so it was removed.
-- **A forced stop leaves the route to the server.** A normal stop, from the
-  window or the service manager, removes every change. `taskkill /F` does not.
+- **A forced stop can leave routes behind.** After `taskkill /F` the routes to
+  the server and to bypass addresses stay, pointing at the old gateway. The
+  next start of the service removes them (see the checklist). Until then, the
+  tunnel routes are gone and traffic uses the default route.
 - **Tray icon not checked.** The window's tray icon has not been seen on the
   Windows taskbar.
 - **Installer details:** after uninstalling, the empty folder
@@ -221,8 +223,12 @@ Pending, in order. Each item can be tested before the next:
       `1.1.1.1` and `1.0.0.1`, and a query to `1.1.1.1` moved its counters.
       The counters show where traffic goes, not packet contents: a packet
       capture would confirm it.
-- [ ] **2. Clean up after a forced stop.** At service start, remove routes left
-      by a previous run (`taskkill /F` cannot leave the machine without a route).
+- [x] **2. Clean up after a forced stop.** Checked in the VM: after
+      `taskkill /F` during a session, the state file listed the server and bypass
+      routes; after the service started again, without connecting, the file was
+      gone and only the default route remained. Also checked by a unit test that
+      simulates the stop (`TestRecoverAfterForcedStop`). The next connect also
+      removes an identical route left over before it adds its own.
 - [ ] **3. IPv6 off on the adapter,** by a method that works from the service.
       The server log then shows only IPv4.
 - [ ] **4. Tray icon** checked on a Windows taskbar, with the window closed.

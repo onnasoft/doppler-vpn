@@ -7,14 +7,106 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+// The routes this process has added are written to a state file, so a later
+// start can remove those a forced stop left behind. A forced stop (taskkill /F,
+// a crash, a power loss) runs no Undo. The tunnel routes disappear with the
+// adapter; the routes to the server and to bypass addresses do not, and they
+// keep pointing at the gateway of the network that was in use.
+var (
+	routesMu  sync.Mutex
+	routesSet = map[string]bool{} // "dest mask" of each route this process added
+)
+
+// stateFile is where the list of added routes is kept. Tests override it.
+var stateFile = func() string {
+	return filepath.Join(os.Getenv("ProgramData"), "doppler-vpn", "routes.txt")
+}
+
+// saveRoutesLocked writes the list of added routes. The caller holds routesMu.
+func saveRoutesLocked() error {
+	path := stateFile()
+	if len(routesSet) == 0 {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	keys := make([]string, 0, len(routesSet))
+	for k := range routesSet {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strings.Join(keys, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// RecoverRoutes removes the routes that an earlier process added and did not
+// remove, as listed in the state file. It runs at the start of the daemon.
+func RecoverRoutes() error {
+	routesMu.Lock()
+	defer routesMu.Unlock()
+	data, err := os.ReadFile(stateFile())
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("netcfg: read %s: %w", stateFile(), err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 {
+			continue
+		}
+		// A route that is already gone makes route.exe fail; that is the goal.
+		route("delete", f[0], "mask", f[1])
+	}
+	return os.Remove(stateFile())
+}
+
+// addRoute adds one IPv4 route and records it. An identical route left over
+// from an earlier run is removed first, so the add does not fail on it.
+func addRoute(dest, mask string, args ...string) error {
+	routesMu.Lock()
+	defer routesMu.Unlock()
+	route("delete", dest, "mask", mask)
+	if err := route(append([]string{"add", dest, "mask", mask}, args...)...); err != nil {
+		return err
+	}
+	routesSet[dest+" "+mask] = true
+	return saveRoutesLocked()
+}
+
+// delRoute removes one route and forgets it. A route that is already gone is
+// not an error here, because the goal is that it is absent.
+func delRoute(dest, mask string) error {
+	routesMu.Lock()
+	defer routesMu.Unlock()
+	err := route("delete", dest, "mask", mask)
+	delete(routesSet, dest+" "+mask)
+	if serr := saveRoutesLocked(); serr != nil && err == nil {
+		err = serr
+	}
+	return err
+}
 
 // On Windows the routes are changed with route.exe and the adapter with netsh.
 // The route to the proxy comes from GetBestRoute and the adapter index from
@@ -69,7 +161,7 @@ func Apply(c Config) (*Setup, error) {
 			return nil, err
 		}
 		s.undo = append([]func() error{func() error {
-			return route("delete", half, "mask", "128.0.0.0")
+			return delRoute(half, "128.0.0.0")
 		}}, s.undo...)
 	}
 
@@ -94,11 +186,11 @@ func Apply(c Config) (*Setup, error) {
 // routeAdd and routeDel change one /32 route to addr through gw on the
 // interface with index dev.
 func routeAdd(addr, gw netip.Addr, dev string) error {
-	return route("add", addr.String(), "mask", "255.255.255.255", gwArg(gw), "if", dev)
+	return addRoute(addr.String(), "255.255.255.255", gwArg(gw), "if", dev)
 }
 
 func routeDel(addr, gw netip.Addr, dev string) error { // gw and dev are not needed to delete
-	return route("delete", addr.String(), "mask", "255.255.255.255")
+	return delRoute(addr.String(), "255.255.255.255")
 }
 
 // gwArg is the gateway argument of route.exe; 0.0.0.0 means the destination is
@@ -112,7 +204,7 @@ func gwArg(gw netip.Addr) string {
 
 // routeTo adds a route for dest/mask through gw on the interface with index ifIdx.
 func routeTo(dest, mask string, gw netip.Addr, ifIdx string) error {
-	return route("add", dest, "mask", mask, gwArg(gw), "metric", "1", "if", ifIdx)
+	return addRoute(dest, mask, gwArg(gw), "metric", "1", "if", ifIdx)
 }
 
 // mibIPForwardRow is MIB_IPFORWARDROW from iphlpapi.h. Addresses are IPv4

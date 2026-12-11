@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/onnasoft/doppler-vpn/internal/ctl"
+	"github.com/onnasoft/doppler-vpn/internal/netcfg"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
@@ -145,4 +146,12 @@ func remove() error {
 	}
 	defer s.Close()
 	return s.Delete()
+}
+
+// recoverLeftovers removes the routes that a forced stop of an earlier run left
+// behind. Failure is logged and the daemon starts anyway.
+func recoverLeftovers() {
+	if err := netcfg.RecoverRoutes(); err != nil {
+		log.Printf("recover routes: %v", err)
+	}
 }

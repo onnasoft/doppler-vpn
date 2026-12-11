@@ -43,6 +43,7 @@ func main() {
 // serve listens on the control channel until stop is closed. It then restores
 // the network, so a stopped daemon leaves the machine as it found it.
 func serve(socket string, gid int, tun string, stop <-chan struct{}) error {
+	recoverLeftovers()
 	m := session.New(session.SystemDeps())
 	l, err := ctl.Listen(socket, gid)
 	if err != nil {

@@ -1,0 +1,23 @@
+[Unit]
+Description=Doppler VPN service
+Documentation=https://github.com/onnasoft/doppler-vpn
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/doppler-vpnd -socket /run/doppler-vpn/control.sock -group doppler-vpn -tun doppler-vpn0
+# The control socket is created in this directory. It must be traversable by the
+# group, so the directory is 0755; the socket itself is 0660 and owned by the group.
+RuntimeDirectory=doppler-vpn
+RuntimeDirectoryMode=0755
+# The service creates the TUN device and changes routes, so it runs as root with
+# only CAP_NET_ADMIN.
+User=root
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

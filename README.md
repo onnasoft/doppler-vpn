@@ -35,6 +35,48 @@ Working end to end in the container test (see [Tests](#tests)). Limits:
 go build -o doppler-vpn ./cmd/doppler-vpn
 ```
 
+## Desktop app (GUI and service)
+
+The desktop app has two parts:
+
+- **`doppler-vpnd`**, a systemd service that runs as root. It creates the TUN
+  device, changes the routes, and answers the window on a control socket at
+  `/run/doppler-vpn/control.sock`. The socket belongs to the group `doppler-vpn`
+  and is `0660`, so only its members can use it.
+- **`doppler-vpn-gui`**, a window (Fyne) where you enter the server URL, your
+  user name and password, and connect or disconnect. It runs as your user, not
+  as root. It remembers the URL and the user name, never the password.
+
+Members of `doppler-vpn` can connect and change the machine's network through
+the service, so add only trusted users:
+
+```sh
+sudo usermod -aG doppler-vpn <user>     # takes effect at the next login
+```
+
+### Install (.deb)
+
+```sh
+packaging/deb/build.sh <version> <doppler-vpnd> <doppler-vpn-gui> <outdir>
+sudo apt install ./doppler-vpn_<version>_amd64.deb
+```
+
+`doppler-vpnd` is built with `CGO_ENABLED=0`. `doppler-vpn-gui` needs cgo and the
+GL and X11 headers (`libgl-dev`, `libx11-dev`, `libxcursor-dev`, `libxrandr-dev`,
+`libxinerama-dev`, `libxi-dev`, `libxxf86vm-dev`, `libwayland-dev`,
+`libxkbcommon-dev`, `libxkbcommon-x11-dev`), so it is built where they are
+installed. The package adds the group and enables the service.
+
+### Build the window in a container
+
+The host does not need those headers if the window is built in a container:
+
+```sh
+docker run --rm -v "$PWD":/src:ro -v doppler-vpn-gomod:/go/pkg/mod \
+  -v "$PWD/dist":/out golang:1.26-bookworm sh -c '... apt-get install ... ; \
+  cd /src && go build -buildvcs=false -o /out/doppler-vpn-gui ./cmd/doppler-vpn-gui'
+```
+
 ## Use
 
 ```sh

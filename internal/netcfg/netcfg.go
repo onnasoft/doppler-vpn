@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // TunnelMTU is the MTU of the TUN interface while the tunnel is up.
@@ -33,12 +34,40 @@ type Config struct {
 	// addresses: the server does not relay queries to private networks. Empty
 	// leaves the system resolvers unchanged.
 	DNS []netip.Addr
+	// Direct are addresses that keep a route through the machine's own gateway,
+	// not the tunnel. They are the servers of the excluded domains. The proxy's
+	// address is always direct and need not be listed.
+	Direct []netip.Addr
 }
 
 // Setup is an applied configuration. Undo reverses it.
 type Setup struct {
 	tun  string         // the TUN interface; its kernel state is gone once it is removed
 	undo []func() error // reverses each change, last change first
+
+	mu     sync.Mutex
+	gw     netip.Addr // the gateway that reaches the proxy, if any
+	dev    string     // the device that reaches the proxy
+	server netip.Addr // the proxy's address
+	direct map[netip.Addr]bool
+	closed bool
+}
+
+// Network is what a connection needs from its network setup: the direct
+// routes can change while the tunnel is up, and Undo restores everything.
+type Network interface {
+	SetDirect(addrs []netip.Addr) error
+	Undo() error
+}
+
+// routeArgs returns the ip(8) arguments for a /32 route to addr through the
+// given gateway and device. A zero gateway means the device is directly attached.
+func routeArgs(verb string, addr, gw netip.Addr, dev string) []string {
+	args := []string{"route", verb, addr.String() + "/32"}
+	if gw.IsValid() {
+		args = append(args, "via", gw.String())
+	}
+	return append(args, "dev", dev)
 }
 
 // Apply sets the address, brings the interface up, keeps a direct route to the
@@ -59,15 +88,12 @@ func Apply(c Config) (*Setup, error) {
 		{[]string{"link", "set", "dev", c.TunName, "up"},
 			[]string{"link", "set", "dev", c.TunName, "down"}},
 	}
+	s.gw, s.dev, s.server = gw, dev, c.ServerIP
+	s.direct = map[netip.Addr]bool{}
 	// Keep a direct route to the proxy so its own traffic does not enter the tunnel.
-	bypass := []string{"route", "add", c.ServerIP.String() + "/32"}
-	if gw.IsValid() {
-		bypass = append(bypass, "via", gw.String())
-	}
-	bypass = append(bypass, "dev", dev)
 	steps = append(steps, struct{ run, undo []string }{
-		bypass,
-		[]string{"route", "del", c.ServerIP.String() + "/32"},
+		routeArgs("add", c.ServerIP, gw, dev),
+		routeArgs("del", c.ServerIP, gw, dev),
 	})
 	// Two halves of the IPv4 space cover the default route without replacing it.
 	for _, half := range []string{"0.0.0.0/1", "128.0.0.0/1"} {
@@ -109,6 +135,10 @@ func Apply(c Config) (*Setup, error) {
 		args := st.undo
 		s.undo = append([]func() error{func() error { return ip(args...) }}, s.undo...)
 	}
+	if err := s.SetDirect(c.Direct); err != nil {
+		s.Undo()
+		return nil, err
+	}
 	s.undo = append([]func() error{mtuUndo}, s.undo...)
 	// Best effort: containers mount /proc/sys read-only. The tunnel works without
 	// it; the only cost is IPv6 link-local packets that the server drops.
@@ -142,6 +172,15 @@ func Apply(c Config) (*Setup, error) {
 // addresses and routes, so a failed change on it is not an error.
 func (s *Setup) Undo() error {
 	var first error
+	s.mu.Lock()
+	s.closed = true
+	for a := range s.direct {
+		if err := ip(routeArgs("del", a, s.gw, s.dev)...); err != nil && first == nil {
+			first = err
+		}
+	}
+	s.direct = nil
+	s.mu.Unlock()
 	for _, undo := range s.undo {
 		if err := undo(); err != nil && first == nil {
 			if s.tun != "" && !deviceExists(s.tun) {
@@ -151,6 +190,48 @@ func (s *Setup) Undo() error {
 		}
 	}
 	s.undo = nil
+	return first
+}
+
+// SetDirect makes addrs the set of direct routes. New addresses get a route
+// through the direct gateway and removed ones lose it. The proxy's own address
+// and non-IPv4 addresses are skipped. It keeps going after an error and returns
+// the first one.
+func (s *Setup) SetDirect(addrs []netip.Addr) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return fmt.Errorf("netcfg: setup already undone")
+	}
+	want := map[netip.Addr]bool{}
+	for _, a := range addrs {
+		a = a.Unmap()
+		if a.Is4() && a != s.server {
+			want[a] = true
+		}
+	}
+	var first error
+	for a := range s.direct {
+		if want[a] {
+			continue
+		}
+		if err := ip(routeArgs("del", a, s.gw, s.dev)...); err != nil && first == nil {
+			first = err
+		}
+		delete(s.direct, a)
+	}
+	for a := range want {
+		if s.direct[a] {
+			continue
+		}
+		if err := ip(routeArgs("add", a, s.gw, s.dev)...); err != nil {
+			if first == nil {
+				first = err
+			}
+			continue
+		}
+		s.direct[a] = true
+	}
 	return first
 }
 

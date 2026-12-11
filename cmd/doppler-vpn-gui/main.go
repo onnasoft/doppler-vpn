@@ -18,6 +18,7 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/onnasoft/doppler-vpn/internal/ctl"
+	"github.com/onnasoft/doppler-vpn/internal/domains"
 	"github.com/onnasoft/doppler-vpn/internal/profiles"
 	"github.com/onnasoft/doppler-vpn/internal/session"
 )
@@ -33,6 +34,7 @@ const (
 func main() {
 	socket := flag.String("socket", "/run/doppler-vpn/control.sock", "control socket of doppler-vpnd")
 	profilesFile := flag.String("profiles", "", "file with the saved servers (default: doppler-vpn/profiles.json in the user's configuration directory)")
+	excludedFile := flag.String("excluded", "", "file with the domains that bypass the VPN (default: doppler-vpn/excluded-domains.txt in the user's configuration directory)")
 	flag.Parse()
 
 	path := *profilesFile
@@ -44,6 +46,16 @@ func main() {
 		}
 	}
 	store := profiles.NewStore(path)
+
+	excludedPath := *excludedFile
+	if excludedPath == "" {
+		var err error
+		excludedPath, err = domains.DefaultPath()
+		if err != nil {
+			log.Fatal(err)
+		}
+	}
+	excludedNames, excludedErr := domains.Load(excludedPath)
 
 	a := app.NewWithID("com.onnasoft.dopplervpn")
 	w := a.NewWindow("Doppler VPN")
@@ -63,6 +75,14 @@ func main() {
 	if loadErr != nil {
 		detail.SetText("Cannot read the saved servers: " + loadErr.Error())
 	}
+	if excludedErr != nil {
+		detail.SetText("Cannot read the excluded domains: " + excludedErr.Error())
+	}
+
+	excluded := widget.NewMultiLineEntry()
+	excluded.SetPlaceHolder("Names that go directly, not through the VPN, one per line.\nFor example: bank.example.com")
+	excluded.SetText(strings.Join(excludedNames, "\n"))
+	excluded.SetMinRowsVisible(4)
 
 	server := widget.NewSelect(profiles.Names(list), nil)
 	server.PlaceHolder = "Choose a saved server"
@@ -189,13 +209,24 @@ func main() {
 	}
 
 	connect.OnTapped = func() {
+		// The list is saved on every Connect, so what the window shows is what the
+		// connection uses.
+		names, err := domains.ParseText(excluded.Text)
+		if err != nil {
+			dialog.ShowInformation("Excluded domains", err.Error(), w)
+			return
+		}
+		if err := domains.Save(excludedPath, names); err != nil {
+			dialog.ShowError(err, w)
+			return
+		}
 		if urlEntry.Text == "" || userEntry.Text == "" || pass.Text == "" {
 			dialog.ShowInformation("Missing data", "Enter the server URL, the user and the password.", w)
 			return
 		}
 		connect.Disable()
 		state.SetText("Connecting...")
-		req := ctl.Request{Cmd: "connect", URL: urlEntry.Text, User: userEntry.Text, Password: pass.Text}
+		req := ctl.Request{Cmd: "connect", URL: urlEntry.Text, User: userEntry.Text, Password: pass.Text, Exclude: names}
 		pass.SetText("")
 		go func() {
 			resp, err := ctl.Send(*socket, req)
@@ -243,6 +274,7 @@ func main() {
 		widget.NewFormItem("Server URL", urlEntry),
 		widget.NewFormItem("User", userEntry),
 		widget.NewFormItem("Password", pass),
+		widget.NewFormItem("Bypass VPN", excluded),
 	)
 	w.SetContent(container.NewVBox(
 		form,
@@ -252,7 +284,7 @@ func main() {
 		detail,
 		copyError,
 	))
-	w.Resize(fyne.NewSize(560, 560))
+	w.Resize(fyne.NewSize(560, 720))
 	w.ShowAndRun()
 }
 

@@ -9,12 +9,20 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"log"
+	"net/netip"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/onnasoft/doppler-vpn/internal/client"
+	"github.com/onnasoft/doppler-vpn/internal/domains"
 	"github.com/onnasoft/doppler-vpn/internal/netcfg"
 )
+
+// directRefresh is how often the excluded names are resolved again, since the
+// addresses behind a name can change.
+const directRefresh = 5 * time.Minute
 
 // State is the connection state reported to the user.
 type State string
@@ -41,19 +49,77 @@ type Params struct {
 	Password string
 	TUN      string // TUN interface name
 	CAFile   string // optional extra certificate authority
-}
-
-// Undoer reverses the network configuration. netcfg.Setup implements it.
-type Undoer interface {
-	Undo() error
+	// Exclude are host names that go directly, not through the tunnel.
+	Exclude []string
 }
 
 // Deps are the operations a session uses. Tests replace them.
 type Deps struct {
 	Dial    func(ctx context.Context, o client.Options) (*client.Session, error)
 	OpenTUN func(name string) (io.ReadWriteCloser, error)
-	Apply   func(c netcfg.Config) (Undoer, error)
+	Apply   func(c netcfg.Config) (netcfg.Network, error)
 	Run     func(ctx context.Context, s *client.Session, dev io.ReadWriter) error
+	// Lookup returns the IPv4 addresses of one host name. Nil means the system resolver.
+	Lookup func(ctx context.Context, name string) ([]netip.Addr, error)
+}
+
+func (m *Manager) lookup(ctx context.Context, name string) ([]netip.Addr, error) {
+	if m.deps.Lookup != nil {
+		return m.deps.Lookup(ctx, name)
+	}
+	return domains.Lookup(ctx, name)
+}
+
+// resolveAll resolves each excluded name. A name that fails keeps the addresses
+// it had in prev, so a DNS failure does not drop its direct route.
+func (m *Manager) resolveAll(ctx context.Context, names []string, prev map[string][]netip.Addr) map[string][]netip.Addr {
+	out := map[string][]netip.Addr{}
+	for _, n := range names {
+		addrs, err := m.lookup(ctx, n)
+		if err != nil {
+			log.Printf("excluded domain %s: %v", n, err)
+			if old, ok := prev[n]; ok {
+				out[n] = old
+			}
+			continue
+		}
+		out[n] = addrs
+	}
+	return out
+}
+
+func union(byName map[string][]netip.Addr) []netip.Addr {
+	seen := map[netip.Addr]bool{}
+	var out []netip.Addr
+	for _, addrs := range byName {
+		for _, a := range addrs {
+			if !seen[a] {
+				seen[a] = true
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+// refreshDirect resolves the excluded names every directRefresh until ctx ends,
+// and updates the direct routes to the addresses they have now.
+func (m *Manager) refreshDirect(ctx context.Context, n netcfg.Network, names []string, byName map[string][]netip.Addr) {
+	t := time.NewTicker(directRefresh)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		byName = m.resolveAll(rctx, names, byName)
+		cancel()
+		if err := n.SetDirect(union(byName)); err != nil {
+			log.Printf("excluded domains: %v", err)
+		}
+	}
 }
 
 // ErrBusy is returned by Connect while a connection is active or starting.
@@ -118,7 +184,14 @@ func (m *Manager) Connect(ctx context.Context, p Params) error {
 		s.Conn.Close()
 		return fail(err)
 	}
-	setup, err := m.deps.Apply(netcfg.Config{TunName: p.TUN, Address: s.Address, ServerIP: s.Server, DNS: netcfg.PublicResolvers})
+	// The excluded names are resolved before the tunnel is up, so their addresses
+	// are the ones this machine's own resolver gives.
+	byName := m.resolveAll(ctx, p.Exclude, nil)
+	var direct []netip.Addr
+	if len(p.Exclude) > 0 {
+		direct = union(byName)
+	}
+	setup, err := m.deps.Apply(netcfg.Config{TunName: p.TUN, Address: s.Address, ServerIP: s.Server, DNS: netcfg.PublicResolvers, Direct: direct})
 	if err != nil {
 		s.Conn.Close()
 		dev.Close()
@@ -132,6 +205,10 @@ func (m *Manager) Connect(ctx context.Context, p Params) error {
 	m.done = done
 	m.status = Status{State: Connected, Address: s.Address.String(), Server: s.Server.String()}
 	m.mu.Unlock()
+
+	if len(p.Exclude) > 0 {
+		go m.refreshDirect(runCtx, setup, p.Exclude, byName)
+	}
 
 	go func() {
 		defer close(done)

@@ -12,6 +12,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/onnasoft/doppler-vpn/internal/domains"
 	"github.com/onnasoft/doppler-vpn/internal/session"
 )
 
@@ -21,6 +22,8 @@ type Request struct {
 	URL      string `json:"url,omitempty"`
 	User     string `json:"user,omitempty"`
 	Password string `json:"password,omitempty"`
+	// Exclude are host names that bypass the tunnel. The daemon checks them.
+	Exclude []string `json:"exclude,omitempty"`
 }
 
 // Response is the answer to one command.
@@ -83,10 +86,15 @@ func (s *Server) do(req Request) Response {
 		if req.URL == "" || req.User == "" || req.Password == "" {
 			return Response{Error: "url, user and password are required", Status: s.m.Status()}
 		}
+		exclude, err := domains.Normalize(req.Exclude)
+		if err != nil {
+			return Response{Error: "excluded domains: " + err.Error(), Status: s.m.Status()}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
 		defer cancel()
-		err := s.m.Connect(ctx, session.Params{
+		err = s.m.Connect(ctx, session.Params{
 			URL: req.URL, User: req.User, Password: req.Password, TUN: s.tun,
+			Exclude: exclude,
 		})
 		if err != nil {
 			return Response{Error: err.Error(), Status: s.m.Status()}

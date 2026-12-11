@@ -17,8 +17,13 @@ Working end to end in the container test (see [Tests](#tests)). Limits:
   CONNECT-IP (draft-ietf-masque-connect-ip-dns) is not used yet.
 - **Linux only**, and it needs `CAP_NET_ADMIN` (run as root, or grant the
   capability).
-- **Full tunnel only.** Every IPv4 destination goes through the server, except
-  the server's own address, which keeps a direct route.
+- **Full tunnel, with bypass names.** Every IPv4 destination goes through the
+  server, except the server's own address and the addresses of the names in
+  *Bypass VPN* (below). Bypass works by address: a name is resolved when the
+  tunnel starts and again every 5 minutes. Subdomains are not matched, so list
+  each one (`www.example.com` is not covered by `example.com`). Browsers that
+  resolve names themselves (DNS over HTTPS) can reach an address the list does
+  not know, and that traffic goes through the tunnel.
 
 ## Requirements
 
@@ -78,6 +83,10 @@ The desktop app has two parts:
   `~/.config/doppler-vpn/profiles.json` (mode `0600`). The password is never
   saved. The window opens with the server you used last. `-profiles <file>`
   uses another file.
+- **Bypass VPN** is a list of names, one per line, that go directly and not
+  through the server. It is saved in `~/.config/doppler-vpn/excluded-domains.txt`
+  each time you press Connect. `-excluded <file>` uses another file. The
+  command-line client (`doppler-vpn`) does not read this list.
 
 Members of `doppler-vpn` can connect and change the machine's network through
 the service, so add only trusted users:

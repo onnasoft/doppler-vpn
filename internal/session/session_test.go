@@ -19,9 +19,17 @@ func (nopDev) Read([]byte) (int, error)    { return 0, io.EOF }
 func (nopDev) Write(b []byte) (int, error) { return len(b), nil }
 func (nopDev) Close() error                { return nil }
 
-type fakeUndo struct{ calls atomic.Int32 }
+type fakeUndo struct {
+	calls  atomic.Int32
+	direct atomic.Pointer[[]netip.Addr]
+}
 
 func (f *fakeUndo) Undo() error { f.calls.Add(1); return nil }
+
+func (f *fakeUndo) SetDirect(addrs []netip.Addr) error {
+	f.direct.Store(&addrs)
+	return nil
+}
 
 // fakeConn is a client session whose Conn can be closed without a network.
 func fakeSession() *client.Session {
@@ -38,7 +46,7 @@ func okDeps(run func(ctx context.Context) error) (Deps, *fakeUndo) {
 			return fakeSession(), nil
 		},
 		OpenTUN: func(string) (io.ReadWriteCloser, error) { return nopDev{}, nil },
-		Apply:   func(netcfg.Config) (Undoer, error) { return undo, nil },
+		Apply:   func(netcfg.Config) (netcfg.Network, error) { return undo, nil },
 		Run: func(ctx context.Context, _ *client.Session, _ io.ReadWriter) error {
 			return run(ctx)
 		},
@@ -125,5 +133,45 @@ func TestDisconnectWhenIdle(t *testing.T) {
 	m := New(Deps{})
 	if err := m.Disconnect(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Excluded names are resolved once at connect and their addresses are passed
+// to the network setup as direct routes.
+func TestConnectPassesExcludedAddresses(t *testing.T) {
+	deps, _ := okDeps(func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+	var got netcfg.Config
+	deps.Apply = func(c netcfg.Config) (netcfg.Network, error) {
+		got = c
+		return &fakeUndo{}, nil
+	}
+	deps.Lookup = func(_ context.Context, name string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("198.51.100.7")}, nil
+	}
+	m := New(deps)
+	if err := m.Connect(context.Background(), Params{URL: "https://x/", Exclude: []string{"intranet.example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	defer m.Disconnect()
+	if len(got.Direct) != 1 || got.Direct[0] != netip.MustParseAddr("198.51.100.7") {
+		t.Fatalf("Direct = %v", got.Direct)
+	}
+}
+
+// A name that fails to resolve again keeps its previous addresses.
+func TestResolveAllKeepsPreviousOnFailure(t *testing.T) {
+	m := New(Deps{Lookup: func(_ context.Context, name string) ([]netip.Addr, error) {
+		if name == "bank.co" {
+			return nil, errors.New("timeout")
+		}
+		return []netip.Addr{netip.MustParseAddr("198.51.100.7")}, nil
+	}})
+	prev := map[string][]netip.Addr{"bank.co": {netip.MustParseAddr("203.0.113.9")}}
+	got := m.resolveAll(context.Background(), []string{"bank.co", "intranet.co"}, prev)
+	if len(got["bank.co"]) != 1 || got["bank.co"][0] != netip.MustParseAddr("203.0.113.9") {
+		t.Fatalf("bank.co lost its address: %v", got["bank.co"])
+	}
+	if len(union(got)) != 2 {
+		t.Fatalf("union = %v, want two addresses", union(got))
 	}
 }

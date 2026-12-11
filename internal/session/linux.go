@@ -20,7 +20,7 @@ func LinuxDeps() Deps {
 			}
 			return f, nil
 		},
-		Apply: func(c netcfg.Config) (Undoer, error) {
+		Apply: func(c netcfg.Config) (netcfg.Network, error) {
 			s, err := netcfg.Apply(c)
 			if err != nil {
 				return nil, err

@@ -23,7 +23,7 @@ func startServer(t *testing.T, dialErr error) string {
 			return nil, dialErr
 		},
 		OpenTUN: func(string) (io.ReadWriteCloser, error) { return nil, errors.New("unused") },
-		Apply:   func(netcfg.Config) (session.Undoer, error) { return nil, errors.New("unused") },
+		Apply:   func(netcfg.Config) (netcfg.Network, error) { return nil, errors.New("unused") },
 		Run:     func(context.Context, *client.Session, io.ReadWriter) error { return nil },
 	})
 	path := filepath.Join(t.TempDir(), "c.sock")

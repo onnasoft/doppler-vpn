@@ -194,8 +194,10 @@ The installer is written to `dist\stage\dist\doppler-vpn-setup-0.2.0.exe`.
   the server and to bypass addresses stay, pointing at the old gateway. The
   next start of the service removes them (see the checklist). Until then, the
   tunnel routes are gone and traffic uses the default route.
-- **Not in the release pipeline.** The GitHub workflow builds only the Linux
-  packages. There is no Windows artifact, signature or update channel yet.
+- **No Windows release yet.** The workflow builds the Windows installer as an
+  artifact (job `windows`, with a SHA-256 file), but nothing is published from
+  it: there is no release, no update channel, and the installer is signed only
+  when the signing secrets are set. The secrets are not set yet, so it is unsigned.
 
 ### Checklist
 
@@ -251,7 +253,10 @@ Pending, in order. Each item can be tested before the next:
       unsigned. Still missing: a real code-signing certificate, which is needed
       before SmartScreen stops warning. A self-signed certificate does not help.
 - [ ] **7. Windows build in `release.yml`,** signed, with a SHA-256 file next to
-      the installer.
+      the installer. Done in the job `windows`: on GitHub it builds the installer
+      and the SHA-256 file, and the checksum matches. Still open: the signing
+      secrets (`WINDOWS_SIGN_PFX_BASE64`, `WINDOWS_SIGN_PASS`) are not set, so the
+      installer is unsigned.
 - [ ] **8. Client upgrades:** decide how users get new versions and test an
       upgrade from the previous release.
 

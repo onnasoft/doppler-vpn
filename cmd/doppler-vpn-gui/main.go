@@ -351,7 +351,8 @@ func main() {
 		detail,
 		copyError,
 	))
-	w.Resize(fyne.NewSize(560, 720))
+	// The window is as tall as its content and cannot be resized or maximized.
+	w.SetFixedSize(true)
 	w.ShowAndRun()
 }
 

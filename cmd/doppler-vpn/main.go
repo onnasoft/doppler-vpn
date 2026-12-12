@@ -30,11 +30,15 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
+	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/onnasoft/doppler-vpn/internal/client"
+	"github.com/onnasoft/doppler-vpn/internal/httpproxy"
 	"github.com/onnasoft/doppler-vpn/internal/netcfg"
 	"github.com/onnasoft/doppler-vpn/internal/tun"
 )
@@ -44,6 +48,8 @@ func main() {
 	user := flag.String("user", "", "user name")
 	ca := flag.String("ca", "", "PEM certificate to trust in addition to the system roots (optional)")
 	name := flag.String("tun", "doppler-vpn0", "TUN interface name")
+	mode := flag.String("mode", "vpn", "vpn: the whole machine through a TUN device; proxy: a local HTTP CONNECT proxy, no TUN and no network changes")
+	listen := flag.String("listen", "127.0.0.1:8080", "local address of the HTTP proxy (mode proxy)")
 	flag.Parse()
 
 	if *server == "" {
@@ -68,6 +74,15 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	switch *mode {
+	case "proxy":
+		runProxy(ctx, *server, *listen, user, password, tlsConf)
+		return
+	case "vpn":
+	default:
+		log.Fatalf("-mode: %q is not vpn or proxy", *mode)
+	}
 
 	dev, err := tun.Open(*name)
 	if err != nil {
@@ -101,4 +116,49 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Print("disconnected")
+}
+
+// runProxy serves the local HTTP proxy until ctx is done. server is the Doppler
+// address: a URL such as https://vpn.example.com, or host[:port]. The port
+// defaults to 443, where the server answers HTTP CONNECT over TLS.
+func runProxy(ctx context.Context, server, listen string, user *string, password string, tlsConf *tls.Config) {
+	addr, err := proxyAddr(server)
+	if err != nil {
+		log.Fatal(err)
+	}
+	l, err := net.Listen("tcp", listen)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("HTTP proxy on %s through %s", l.Addr(), addr)
+	err = httpproxy.Serve(ctx, l, httpproxy.Upstream{
+		Addr:      addr,
+		User:      *user,
+		Password:  password,
+		TLSConfig: tlsConf,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Print("proxy stopped")
+}
+
+// proxyAddr turns a server URL or host into the host:port of its CONNECT endpoint.
+func proxyAddr(server string) (string, error) {
+	raw := server
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("-server: %w", err)
+	}
+	if u.Hostname() == "" {
+		return "", fmt.Errorf("-server: no host in %q", server)
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	return net.JoinHostPort(u.Hostname(), port), nil
 }
